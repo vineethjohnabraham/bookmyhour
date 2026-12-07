@@ -779,3 +779,94 @@ input::-ms-reveal, input::-ms-clear { display: none; } /* Edge's own eye, so the
 .place-status { min-height: 1.3rem; margin: .4rem 0 .1rem; font-size: .9rem; display: flex; align-items: center; gap: .35rem; }
 .place-status.ok { color: #1f7a32; }
 .place-status.bad { color: var(--bad); }
+
+/* ---------- phones: keep icons and text from colliding (also with Aa+ / Aa++ or a large phone font) ---------- */
+/* Icons never shrink or get squashed by long text next to them */
+svg.ic { flex-shrink: 0; }
+/* Icon + text pairs: the icon sits by the first line and wrapped lines line up with the text */
+.pcard-head p, .pmeta span, .verified, .fx-meta span, .check, .switch-row { align-items: flex-start; }
+.pcard-head p .ic, .pmeta span .ic, .verified .ic, .fx-meta span .ic, .check > .ic { margin-top: .2em; }
+.pcard-head p, .pmeta span { line-height: 1.35; }
+/* Stacked day / date / month tiles: a little room between the lines */
+.fx-date, .date-btn, .a-date { line-height: 1.22; }
+
+@media (max-width: 960px) {
+  /* The top bar, tab bar and booking bar are the app's frame: fixed sizes, so bigger text can't push them off-screen */
+  .topbar-inner { height: 64px; }
+  .logo-word { font-size: 20px; }
+  .head-btn { height: 38px; min-width: 38px; padding: 0 9px; font-size: 14px; }
+  .head-btn.solid { font-size: 12px; padding: 0 5px 0 13px; }
+  .user-chip .avatar { width: 32px; height: 32px; font-size: 12px; }
+  #size-toggle { min-width: 46px; padding: 0 6px; font-size: 13px; }
+  .tabbar a { font-size: 11px; line-height: 1.2; }
+  .tabbar a .ic { width: 22px; height: 22px; }
+  .tabbar .badge { font-size: 10px; min-width: 17px; height: 17px; }
+  .book-bar b { font-size: 22px; }
+  .book-bar small { font-size: 12px; }
+  .book-bar .btn { font-size: 15px; min-height: 48px; }
+}
+@media (max-width: 380px) {
+  .logo-word { font-size: 18px; }
+  .logo-mark { width: 24px; height: 24px; }
+  .topbar-actions { gap: .2rem; }
+  .head-btn { height: 36px; min-width: 36px; padding: 0 7px; }
+}
+
+/* The phone picture on the home page is an illustration: its text stays the same size */
+.phone-screen { font-size: 13px; }
+.phone-top .logo-word { font-size: 16px; }
+.phone-next b { font-size: 18px; }
+.phone-people span { font-size: 10.5px; }
+.phone-people .avatar { width: 42px; height: 42px; font-size: 13px; }
+
+/* Weekly hours editor on phones: day name above, each time range on one line */
+@media (max-width: 560px) {
+  .day-row { grid-template-columns: 1fr; gap: .4rem; }
+  .day-row > b { padding-top: 0; }
+  .day-row > *, .ranges, .range { min-width: 0; }
+  .range { flex-wrap: nowrap; }
+  .range .icon-btn { width: 38px; height: 38px; }
+  .range select { flex: 1 1 0; min-width: 0; padding: .3rem .5rem; }
+  .range span { flex: none; }
+  .range .icon-btn { flex: none; }
+}
+/* Profile sessions on phones: price row under the text, never on top of it */
+@media (max-width: 560px) {
+  .session h4 { overflow-wrap: anywhere; }
+}
+.my-skill .session-ic, .my-skill .icon-btn { flex: none; }
+.my-skill b { overflow-wrap: anywhere; }
+@media (max-width: 960px) { body.has-book-bar { padding-bottom: 170px; } }
+@media (min-width: 961px) and (max-width: 1040px) { body.has-book-bar { padding-bottom: 90px; } }
+
+/* Profile numbers strip: wraps into rows instead of running off narrow screens */
+@media (max-width: 760px) {
+  .statstrip { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
+  .statstrip div { min-width: 0; }
+  .statstrip span { overflow-wrap: anywhere; }
+}
+
+/* Long session names in tags wrap instead of running off the card */
+.tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.tags { min-width: 0; }
+
+/* Buttons that must stay on one line on phones */
+.head-btn, .slot-btn, .btn-sm, .seg button, .tabbar a { white-space: nowrap; }
+@media (max-width: 960px) {
+  .head-btn.solid { letter-spacing: .02em; font-size: 11.5px; }
+  .slot-btn { font-size: 15px; padding: 0 .4rem; }
+}
+@media (max-width: 380px) {
+  .head-btn.solid { padding: 0 4px 0 10px; font-size: 11px; }
+  .head-btn.solid::after { width: 24px; height: 24px; }
+  .slot-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 420px) {
+  .topbar-inner { gap: .5rem; }
+  .logo-word { font-size: 18px; }
+  .logo-mark { width: 26px; height: 26px; }
+  .topbar-actions { gap: .25rem; }
+  .head-btn.solid { padding: 0 12px; }
+  .head-btn.solid::after { display: none; }
+  #size-toggle { min-width: 40px; }
+}

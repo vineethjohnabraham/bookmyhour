@@ -157,7 +157,16 @@ export async function profile(el, { match, params, signal }) {
     const bar = $('#book-bar', el), book = $('#book', el);
     $('#bar-book', el).addEventListener('click', () => book.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     let ticking = false;
-    const update = () => { ticking = false; bar.hidden = book.getBoundingClientRect().top < innerHeight - 140; };
+    const jump = $('#jump-book', el);
+    const update = () => {
+      ticking = false;
+      // Hide it while the profile's own "Book a session" button or the booking box is on screen
+      const j = jump?.getBoundingClientRect();
+      const jumpVisible = j && j.bottom > 70 && j.top < innerHeight;
+      bar.hidden = jumpVisible || book.getBoundingClientRect().top < innerHeight - 140;
+      document.body.classList.toggle('has-book-bar', !bar.hidden);
+    };
+    signal?.addEventListener('abort', () => document.body.classList.remove('has-book-bar'));
     const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } };
     addEventListener('scroll', onScroll, { passive: true, signal });
     addEventListener('resize', onScroll, { passive: true, signal });
