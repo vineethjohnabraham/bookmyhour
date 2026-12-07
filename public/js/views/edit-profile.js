@@ -5,6 +5,7 @@ import { resendVerification } from './account.js';
 import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
 import { placeInput, wirePlace } from '../place-ui.js';
+import { practicePicker, wirePracticePicker, refreshPractices } from '../practice-ui.js';
 
 /**
  * Crop a picked image to a square (biased towards the top for portraits, where
@@ -267,11 +268,12 @@ export async function editProfile(el) {
   };
 
   function skillModal(skill) {
-    const s = skill || { category: categories[0].id, title: '', description: '', price: 1000, duration: 60, mode: 'both' };
+    const firstInterest = (state.me.interests || [])[0];
+    const s = skill || { category: firstInterest || categories[0].id, title: '', description: '', price: 1000, duration: 60, mode: 'both' };
     const m = openModal(`
       <h2>${skill ? 'Edit session' : 'Add a session'}</h2>
       <form id="skill-form">
-        <label class="field"><span>Discipline</span><select name="category">${categories.map((c) => `<option value="${c.id}" ${c.id === s.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <div class="field"><span>Practice</span>${practicePicker({ value: s.category })}</div>
         <label class="field"><span>Session title</span><input name="title" value="${esc(s.title)}" maxlength="80" placeholder="e.g. Beginner Strength Training" required></label>
         <label class="field"><span>What happens in the session?</span><textarea name="description" maxlength="600" placeholder="Describe what people will get.">${esc(s.description)}</textarea></label>
         <div class="row">
@@ -284,13 +286,17 @@ export async function editProfile(el) {
         </div>
         <button class="btn btn-primary btn-lg btn-block">${skill ? 'Save changes' : 'Add session'}</button>
       </form>`, { wide: true });
+    const practiceState = wirePracticePicker($('#skill-form', m.el));
     $('#skill-form', m.el).addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target));
+      const pr = practiceState();
+      if (pr.pending) return toast('Type the name of the new practice', 'bad');
+      delete fd.category;
       const btn = $('button', e.target);
       busy(btn, true, 'Saving');
       try {
-        const body = { ...fd, price: Number(fd.price), duration: Number(fd.duration) };
+        const body = { ...fd, ...pr, price: Number(fd.price), duration: Number(fd.duration) };
         const r = skill
           ? await api(`/me/skills/${skill.id}`, { method: 'PUT', body })
           : await api('/me/skills', { method: 'POST', body });
@@ -299,6 +305,7 @@ export async function editProfile(el) {
           state.me.is_provider = true;
           $('[name=is_provider]', el).checked = true;
         }
+        if (pr.newCategory) await refreshPractices(); // the new practice now shows for everyone
         renderSkills();
         m.close();
         toast(skill ? 'Session updated' : 'Session added', 'ok');

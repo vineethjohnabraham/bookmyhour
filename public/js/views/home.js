@@ -5,7 +5,9 @@ import { $, esc, icon, avatar, memberCard, cat, money, stars, navigate } from '.
 import { art } from '../art.js';
 
 export async function home(el) {
-  const [{ members }, { reviews }] = await Promise.all([api('/members?type=providers'), api('/reviews/featured')]);
+  const [{ members }, { reviews }, { pages: popular }] = await Promise.all([
+    api('/members?type=providers'), api('/reviews/featured'), api('/landing/popular').catch(() => ({ pages: [] })),
+  ]);
   const { categories, cities } = state.meta;
   const countFor = (id) => members.filter((m) => m.skills.some((s) => s.category === id)).length;
   const first = state.me ? state.me.name.split(' ')[0] : 'there';
@@ -107,6 +109,11 @@ export async function home(el) {
               <span><b>${esc(r.client_name)}</b>${esc(cat(r.category).name)} with <a class="link-btn" style="padding:0" href="/member/${r.provider_id}">${esc(r.provider_name)}</a></span></footer>
           </figure>`).join('')}
         </div>
+      </section>` : ''}
+
+      ${popular.length ? `<section class="popular">
+        <div class="sec-head"><h2>Popular searches</h2></div>
+        <div class="related-links">${popular.map((p) => `<a href="${esc(p.path)}">${esc(p.label)} <small>${p.count}</small></a>`).join('')}</div>
       </section>` : ''}
 
       <section class="about-app">${ABOUT_HTML}</section>

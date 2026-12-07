@@ -3,6 +3,7 @@ import { state, setMe } from './state.js';
 import { $, esc, icon, openModal, toast, busy, navigate } from './ui.js';
 import { handleInput, wireHandle } from './handle-ui.js';
 import { placeInput, wirePlace } from './place-ui.js';
+import { practicePicker, wirePracticePicker, refreshPractices } from './practice-ui.js';
 
 export function openAuth(mode = 'login', { onDone } = {}) {
   const m = openModal(`
@@ -27,6 +28,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
             <label class="check"><input type="radio" name="goal" value="learn" checked> ${icon('calendar', 18)} Book sessions</label>
             <label class="check"><input type="radio" name="goal" value="offer"> ${icon('trophy', 18)} Offer my skills</label>
           </div>
+          <div class="field" id="offer-practice" hidden><span>What do you offer? <small>(pick one, or add yours if it isn't listed)</small></span>${practicePicker({ name: 'practice', placeholder: 'Choose your practice…', allowEmpty: true })}</div>
           <div class="field"><span>Your page link <small>(optional, to share with people)</small></span>${handleInput({ placeholder: 'e.g. priya-yoga' })}</div>
         </div>
         <button class="btn btn-primary btn-lg btn-block" type="submit"></button>
@@ -72,6 +74,9 @@ export function openAuth(mode = 'login', { onDone } = {}) {
   }));
   setMode(mode);
   const placeState = wirePlace(form);
+  const practiceState = wirePracticePicker(form);
+  const offerBox = $('#offer-practice', form);
+  form.querySelectorAll('input[name=goal]').forEach((r) => r.addEventListener('change', () => { offerBox.hidden = form.goal.value !== 'offer'; }));
   const handleState = wireHandle(form, { nameInput: form.name, optional: true });
 
   // ----- forgot password -----
@@ -118,6 +123,13 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       const loc = placeState();
       if (loc.pending) { errBox.textContent = 'Please choose your area from the suggestions list, or leave it empty.'; errBox.hidden = false; return; }
       if (loc.place) f.place = loc.place;
+      delete f.practice;
+      if (f.goal === 'offer') {
+        const pr = practiceState();
+        if (pr.pending) { errBox.textContent = 'Please type the name of your practice, or choose one from the list.'; errBox.hidden = false; return; }
+        if (pr.newCategory) f.newPractice = pr.newCategory;
+        if (pr.category) f.practice = pr.category;
+      }
     }
     if (mode === 'signup' && f.handle) {
       const hs = handleState();
@@ -129,6 +141,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       const r = mode === 'login'
         ? await api('/auth/login', { method: 'POST', body: { email: f.email, password: f.password } })
         : await api('/auth/signup', { method: 'POST', body: { ...f, is_provider: f.goal === 'offer' } });
+      if (f.newPractice) await refreshPractices(); // their new practice is now listed for everyone
       setMe(r.user, r.counts);
       m.close();
       if (mode === 'signup') {

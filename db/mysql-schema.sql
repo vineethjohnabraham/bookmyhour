@@ -136,6 +136,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   KEY idx_sessions_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Practices people can offer. Built-in ones plus any a member adds (then everyone can use them).
+CREATE TABLE IF NOT EXISTS categories (
+  id         VARCHAR(40)  NOT NULL,                 -- e.g. yoga, pottery
+  name       VARCHAR(60)  NOT NULL,
+  blurb      VARCHAR(160) NOT NULL DEFAULT '',
+  builtin    TINYINT(1)   NOT NULL DEFAULT 0,
+  sort       SMALLINT     NOT NULL DEFAULT 100,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Calendar sync. A private feed link any calendar app can subscribe to,
 -- and an optional Google Calendar connection (refresh token is encrypted).
 CREATE TABLE IF NOT EXISTS calendars (

@@ -12,19 +12,19 @@ export async function adminPage(el, { params }) {
       <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
     return;
   }
-  const tab = ['overview', 'people', 'bookings', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tab = ['overview', 'people', 'bookings', 'practices', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
   el.innerHTML = `
     ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
-        ${[['overview', 'Overview'], ['people', 'People'], ['bookings', 'Bookings'], ['samples', 'Sample practitioners']]
+        ${[['overview', 'Overview'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['samples', 'Sample practitioners']]
           .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}</button>`).join('')}
       </div>
       <div id="admin-body" class="admin-body"></div>
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
   const body = $('#admin-body', el);
-  await ({ overview, people, bookings, samples })[tab](body);
+  await ({ overview, people, bookings, practices, samples })[tab](body);
 }
 
 // ---------------------------------------------------------------- overview
@@ -231,6 +231,41 @@ async function bookings(body) {
   };
   $('#a-status', body).addEventListener('change', load);
   await load();
+}
+
+// ---------------------------------------------------------------- practices
+async function practices(body) {
+  const { categories } = await api('/admin/categories');
+  body.innerHTML = `
+    <p class="muted">Members can add a practice that isn't listed when they add a session or join. It's then offered to everyone. Rename one to fix its spelling, or remove one nobody uses.</p>
+    <div class="a-list">${categories.map((c) => `
+      <div class="a-row" data-id="${esc(c.id)}">
+        <span class="session-ic c-${esc(c.id)}">${icon(c.id, 20)}</span>
+        <div class="a-main">
+          <div><b>${esc(c.name)}</b>${c.custom ? '<span class="a-tag">Added by a member</span>' : '<span class="a-tag">Built-in</span>'}</div>
+          <small>${c.sessions} session${c.sessions === 1 ? '' : 's'}${c.addedBy ? ` · added by ${esc(c.addedBy)}` : ''}</small>
+        </div>
+        <div class="a-actions">
+          <button class="btn btn-sm" data-act="rename">${icon('edit', 16)} Rename</button>
+          ${c.custom ? `<button class="btn btn-sm btn-danger" data-act="remove" aria-label="Remove ${esc(c.name)}">${icon('trash', 16)}</button>` : ''}
+        </div>
+      </div>`).join('')}</div>`;
+  body.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    const id = b.closest('.a-row').dataset.id;
+    const c = categories.find((x) => x.id === id);
+    if (b.dataset.act === 'rename') {
+      const m = openModal(`<h2>Rename practice</h2><form id="a-cat" novalidate><div class="form-error" hidden></div>
+        <label class="field"><span>Name</span><input name="name" value="${esc(c.name)}" maxlength="40" required></label>
+        <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+      $('#a-cat', m.el).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await api(`/admin/categories/${encodeURIComponent(id)}`, { method: 'PUT', body: { name: e.target.name.value } }); m.close(); toast('Renamed', 'ok'); practices(body); }
+        catch (err) { const box = $('.form-error', e.target); box.textContent = err.message; box.hidden = false; }
+      });
+    } else if (await confirmModal(`Remove ${c.name}?`, 'It will no longer be offered when people add sessions.', { okText: 'Remove', danger: true })) {
+      try { await api(`/admin/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Removed'); practices(body); } catch (err) { toast(err.message, 'bad'); }
+    }
+  }));
 }
 
 // ---------------------------------------------------------------- sample practitioners

@@ -105,6 +105,7 @@ async function mysqlImpl() {
       }
     },
     async reset() {
+      await pool.query('DELETE FROM categories WHERE builtin = 0').catch(() => {});
       const tables = ['calendar_events', 'calendars', 'sessions', 'tokens', 'reviews', 'messages', 'bookings', 'availability', 'skills', 'users'];
       const conn = await pool.getConnection();
       try {
@@ -171,7 +172,7 @@ async function sqliteImpl() {
     },
     async reset() {
       db.exec(`
-        DELETE FROM calendar_events; DELETE FROM calendars;
+        DELETE FROM calendar_events; DELETE FROM calendars; DELETE FROM categories WHERE builtin = 0;
         DELETE FROM sessions; DELETE FROM tokens; -- user ids are reused after a reset, so old logins must go
         DELETE FROM reviews; DELETE FROM messages; DELETE FROM bookings;
         DELETE FROM availability; DELETE FROM skills; DELETE FROM users;
@@ -269,6 +270,15 @@ const SQLITE_SCHEMA = `
     sid     TEXT PRIMARY KEY,
     sess    TEXT NOT NULL,
     expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS categories (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    blurb      TEXT NOT NULL DEFAULT '',
+    builtin    INTEGER NOT NULL DEFAULT 0,
+    sort       INTEGER NOT NULL DEFAULT 100,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS calendars (
     user_id        INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

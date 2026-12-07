@@ -7,6 +7,8 @@ const RESERVED = new Set(`
   cal calendar contact css dashboard dev explore faq favicon help home img images index join js legal login logout
   mail me member members message messages null official policy privacy profile profiles register reset robots root
   search security settings signup sitemap socket static support team terms undefined uploads user users verify www you
+  city practice near personal-trainers mentors yoga-classes tarot-readers sound-healing meditation-classes reiki-healers
+  dance-classes classes
 `.trim().split(/\s+/));
 
 export const HANDLE_RULES = 'Use 3 to 30 lowercase letters, numbers or single hyphens, starting with a letter or number.';

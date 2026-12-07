@@ -870,3 +870,76 @@ svg.ic { flex-shrink: 0; }
   .head-btn.solid::after { display: none; }
   #size-toggle { min-width: 40px; }
 }
+
+/* ---------- home page phone picture on phones ----------
+   The picture takes its natural height so the "Quick book" row is never cut off; only the
+   empty bottom of the screen tucks under the white panel that rises over it. */
+@media (max-width: 560px) {
+  .hero-stage { height: auto; margin-top: 1.2rem; padding-top: .5rem; }
+  .phone {
+    position: relative; left: auto; bottom: auto; transform: none;
+    width: min(272px, 80vw); height: auto; margin: 0 auto;
+    padding-bottom: 0; border-radius: 40px 40px 0 0;
+  }
+  .phone-screen { height: auto; padding-bottom: 64px; border-radius: 30px 30px 0 0; }
+  .phone-card { margin-bottom: 0; }
+  .overlap { padding-top: 2.4rem; }
+  .hero-stage .a1 { top: 16%; }
+  .hero-stage .a3 { top: 20%; }
+}
+@media (max-width: 400px) {
+  .phone-people span:nth-child(n+5) { display: none; }
+  .phone-people { justify-content: space-between; }
+}
+@media (max-width: 560px) {
+  /* Quick book: always four avatars that fit the card, whatever the screen or text size */
+  .phone-people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; }
+  .phone-people span:nth-child(n+5) { display: none; }
+  .phone-people span { min-width: 0; }
+  .phone-people .avatar { width: 100%; max-width: 42px; height: auto; aspect-ratio: 1; }
+  .phone-people span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+}
+@media (max-width: 340px) {
+  #theme-toggle { display: none; } /* very small phones: the header only has room for the essentials */
+}
+@media (max-width: 420px) { .topbar-inner { gap: 8px; } .topbar-actions { gap: 4px; } .topbar .logo { gap: 6px; } }
+
+/* practice picker */
+.practice-new { margin-top: .5rem; }
+.practice-status { min-height: 1.3rem; margin: .4rem 0 0; font-size: .9rem; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.practice-status.ok { color: #1f7a32; }
+.practice-status b { color: var(--ink); }
+/* Practices people added have no colour of their own: use a neutral one */
+:where(.cat, .pcard-kicker, .session-ic, .cat-tab) { --c-bg: #eef0f4; --c-fg: #4b5563; }
+:where([data-theme="dark"]) :where(.cat, .pcard-kicker, .session-ic, .cat-tab) { --c-bg: #262a33; --c-fg: #c9cfdb; }
+
+/* ---------- local search pages ---------- */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .88rem; color: var(--muted); margin-bottom: .8rem; }
+.crumbs a { color: var(--ink-2); text-decoration: none; font-weight: 500; }
+.crumbs a:hover { color: var(--blue-text); text-decoration: underline; }
+.crumbs .sep { opacity: .6; }
+.landing { padding-bottom: 3rem; }
+.faq { margin-top: 3rem; max-width: 820px; }
+.faq h2, .related h2 { font-size: 1.5rem; margin-bottom: 1rem; }
+.faq details { border: 1px solid var(--line); border-radius: 18px; background: var(--surface); margin-bottom: .6rem; }
+.faq summary { cursor: pointer; padding: 1rem 1.2rem; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 1rem; align-items: center; min-height: 52px; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: '+'; font-size: 1.4rem; color: var(--blue-text); flex: none; transition: transform .2s; }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq details p { margin: 0; padding: 0 1.2rem 1.1rem; color: var(--ink-2); line-height: 1.65; }
+.related { margin-top: 2.6rem; }
+.related-links { display: flex; flex-wrap: wrap; gap: .5rem; }
+.related-links a { display: inline-flex; align-items: center; gap: .45rem; padding: .55rem .95rem; border: 1px solid var(--line-2); border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 500; font-size: .92rem; }
+.related-links a:hover { border-color: var(--ink); }
+.related-links small { color: var(--muted); font-weight: 600; }
+.landing-cta { margin-top: 3rem; }
+/* Search-engine text (shown until the app loads, or if scripts are off) */
+.seo-page .lead { font-size: 1.1rem; }
+.seo-list li, .seo-links li { margin-bottom: .45rem; }
+.seo-links { columns: 2 220px; }
+/* Popular searches on the home page */
+.popular { margin-top: 3rem; }
+.popular .related-links a { font-size: .9rem; }
+.more-link { color: var(--blue-text); text-decoration: none; font-weight: 600; display: inline-flex; align-items: flex-start; gap: .4rem; }
+.more-link:hover { text-decoration: underline; }
+.more-link .ic { margin-top: .2em; }

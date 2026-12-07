@@ -5,6 +5,7 @@ import { one, all, run, tx } from './db.js';
 import { CATEGORY_IDS, CITIES } from './constants.js';
 import { demoPractitioners } from './demo-data.js';
 import { normaliseHandle, handleProblem } from './handles.js';
+import { listCategories, clearCategoryCache, tidyName, NAME_RULES } from './categories.js';
 import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
@@ -202,6 +203,36 @@ export function registerAdmin(app, h) {
     h.bookingChanged?.(id);
     const b = await one('SELECT provider_id, client_id FROM bookings WHERE id = ?', id);
     io.to(`u${b.provider_id}`).to(`u${b.client_id}`).emit('booking', { id, type: 'cancelled' });
+    res.json({ ok: true });
+  });
+
+  // ---------- practices ----------
+  // Practices members added can be renamed (to fix spelling) or removed if nobody uses them.
+  app.get('/api/admin/categories', admin, async (req, res) => {
+    const used = Object.fromEntries((await all('SELECT category, COUNT(*) AS n FROM skills WHERE active = 1 GROUP BY category')).map((r) => [r.category, Number(r.n)]));
+    const who = Object.fromEntries((await all("SELECT c.id, u.name FROM categories c JOIN users u ON u.id = c.created_by WHERE c.builtin = 0")).map((r) => [r.id, r.name]));
+    res.json({ categories: (await listCategories()).map((c) => ({ ...c, sessions: used[c.id] || 0, addedBy: who[c.id] || null })) });
+  });
+
+  app.put('/api/admin/categories/:id', admin, async (req, res) => {
+    const c = await one('SELECT id, builtin FROM categories WHERE id = ?', String(req.params.id));
+    if (!c) fail(404, 'Practice not found');
+    const name = tidyName(req.body?.name);
+    if (name.length < 3 || name.length > 40) fail(400, NAME_RULES);
+    if (await one('SELECT id FROM categories WHERE LOWER(name) = ? AND id <> ?', name.toLowerCase(), c.id)) fail(409, 'Another practice already has that name');
+    await run('UPDATE categories SET name = ? WHERE id = ?', name, c.id);
+    clearCategoryCache();
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/admin/categories/:id', admin, async (req, res) => {
+    const c = await one('SELECT id, builtin FROM categories WHERE id = ?', String(req.params.id));
+    if (!c) fail(404, 'Practice not found');
+    if (c.builtin) fail(400, 'Built-in practices cannot be removed');
+    const n = Number((await one('SELECT COUNT(*) AS n FROM skills WHERE category = ? AND active = 1', c.id)).n);
+    if (n) fail(400, `${n} session${n === 1 ? '' : 's'} still use this practice. Rename it instead, or ask them to change their sessions first.`);
+    await run('DELETE FROM categories WHERE id = ?', c.id);
+    clearCategoryCache();
     res.json({ ok: true });
   });
 

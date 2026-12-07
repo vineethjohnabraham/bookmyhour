@@ -12,13 +12,15 @@ import { Server } from 'socket.io';
 
 import fs from 'node:fs';
 import { one, all, run, tx, uploadDir, dialect } from "./db.js";
-import { CATEGORIES, CATEGORY_IDS, CITIES, MODES, DURATIONS } from './constants.js';
+import { CITIES, MODES, DURATIONS } from './constants.js';
+import { ensureBuiltins, listCategories, categoryIds, getOrCreateCategory, suggestCategories, findCategory } from './categories.js';
 import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast } from './time.js';
 import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
+import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect } from './mailer.js';
 import {
@@ -34,6 +36,7 @@ const DEV_MAIL = process.env.NODE_ENV !== 'production' && !smtpEnabled;
 const BOOKING_WINDOW_DAYS = 60;
 const MIN_NOTICE_MIN = 60;
 
+await ensureBuiltins();
 if (await seedIfEmpty()) console.log('🌱 Empty database: added sample members.');
 
 const app = express();
@@ -286,7 +289,7 @@ async function sendMessage(fromId, toId, body, kind = 'text') {
 app.get('/api/meta', async (req, res) => {
   const used = (await all("SELECT city FROM users WHERE city <> '' GROUP BY city")).map((r) => r.city);
   res.json({
-    categories: CATEGORIES, cities: [...new Set([...CITIES, ...used])].sort((a, b) => a.localeCompare(b)), modes: MODES, durations: DURATIONS,
+    categories: await listCategories(), cities: [...new Set([...CITIES, ...used])].sort((a, b) => a.localeCompare(b)), modes: MODES, durations: DURATIONS,
     today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
     demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
     stats: {
@@ -307,6 +310,13 @@ app.post('/api/auth/signup', async (req, res) => {
   const password = newPassword(b.password);
   const place = readPlace(b);
   const { city, locality } = place || { city: '', locality: '' };
+  // "What do you offer?" for people joining to offer sessions: an existing practice or a new one
+  let interests = '';
+  if (typeof b.newPractice === 'string' && b.newPractice.trim()) {
+    try { interests = (await getOrCreateCategory(b.newPractice, null)).category.id; } catch (e) { fail(e.status || 400, e.message); }
+  } else if (b.practice && (await categoryIds()).includes(String(b.practice))) {
+    interests = String(b.practice);
+  }
   if (await one('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'An account with this email already exists. Try logging in.');
   let handle = null;
   if (typeof b.handle === 'string' && b.handle.trim()) {
@@ -317,8 +327,8 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    'INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle,
+    'INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests,
   ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
@@ -447,6 +457,25 @@ app.get('/api/places', async (req, res) => {
   }
 });
 
+// ---------- local search pages ----------
+app.get('/api/landing', async (req, res) => {
+  const d = await landingData(parseLandingPath(String(req.query.path || '')));
+  if (!d) fail(404, 'Nothing here yet');
+  res.json(d);
+});
+app.get('/api/landing/popular', async (req, res) => {
+  const pages = (await allLandingPages()).filter((p) => p.city && !p.locality).slice(0, 18);
+  res.set('Cache-Control', 'public, max-age=300').json({ pages });
+});
+
+// ---------- practices (categories) ----------
+// Suggestions while someone types a practice, and whether it already exists.
+app.get('/api/categories/suggest', async (req, res) => {
+  if (limited(`cat:${req.ip}`, 120, 60e3)) fail(429, 'Too many requests. Please wait a moment.');
+  const q = String(req.query.q || '').slice(0, 60);
+  res.json({ suggestions: await suggestCategories(q), exact: await findCategory(q) });
+});
+
 // ---------- page names (bookmyhour.in/<handle>) ----------
 // A unique index protects against two people saving the same name at the same moment.
 const dupHandle = (e) => {
@@ -498,7 +527,7 @@ app.get('/api/members', async (req, res) => {
     if (!skillsByUser.has(s.user_id)) skillsByUser.set(s.user_id, []);
     skillsByUser.get(s.user_id).push(s);
   }
-  const catName = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name.toLowerCase()]));
+  const catName = Object.fromEntries((await listCategories()).map((c) => [c.id, c.name.toLowerCase()]));
 
   let list = users.map(({ bio, ...u }) => ({ ...u, skills: skillsByUser.get(u.id) || [] }));
 
@@ -555,6 +584,11 @@ app.get('/api/members/:id', async (req, res) => {
   u.sessions_done = (await one("SELECT COUNT(*) AS n FROM bookings WHERE provider_id = ? AND status = 'confirmed' AND date < ?", id, todayStr())).n;
   const viewer = req.session.userId;
   u.can_message = !!viewer && viewer !== id && await canMessage(viewer, id);
+  // Link to their local search page, e.g. "More yoga teachers in Bengaluru"
+  if (u.skills.length) {
+    const info = practiceInfo(u.skills[0].category, await listCategories());
+    u.more = { label: `More ${info.plural.toLowerCase()}${u.city ? ` in ${u.city}` : ''}`, href: landingPath({ category: u.skills[0].category, city: u.city || null }) };
+  }
   res.json({ member: u });
 });
 
@@ -593,7 +627,8 @@ app.put('/api/me', auth, async (req, res) => {
   const tagline = text(b.tagline, 120, { label: 'Tagline' });
   const bio = text(b.bio, 1500, { label: 'About you' });
   const languages = text(b.languages, 100, { label: 'Languages' });
-  const interests = (Array.isArray(b.interests) ? b.interests : []).filter((i) => CATEGORY_IDS.includes(i));
+  const ids = await categoryIds();
+  const interests = (Array.isArray(b.interests) ? b.interests : []).filter((i) => ids.includes(i));
   const hue = b.avatar_hue === undefined ? (await getUser(req.uid)).avatar_hue : int(b.avatar_hue, 0, 359, 'Avatar colour');
   await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
     name, tagline, bio, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
@@ -639,9 +674,13 @@ app.delete(PHOTO_PATH, auth, async (req, res) => {
   res.json({ user: await getMe(req.uid) });
 });
 
-function readSkill(b = {}) {
-  const category = String(b.category || '');
-  if (!CATEGORY_IDS.includes(category)) fail(400, 'Please choose a category');
+async function readSkill(b = {}, userId = null) {
+  let category = String(b.category || '');
+  // A practice that isn't listed yet: find it, or add it so everyone can use it from now on
+  if (typeof b.newCategory === 'string' && b.newCategory.trim()) {
+    try { category = (await getOrCreateCategory(b.newCategory, userId)).category.id; } catch (e) { fail(e.status || 400, e.message); }
+  }
+  if (!(await categoryIds()).includes(category)) fail(400, 'Please choose a practice');
   const mode = String(b.mode || '');
   if (!MODES.includes(mode)) fail(400, 'Please choose how you offer this session');
   const duration = Number(b.duration);
@@ -659,7 +698,7 @@ app.get('/api/me/skills', auth, async (req, res) => {
 });
 
 app.post('/api/me/skills', auth, async (req, res) => {
-  const s = readSkill(req.body);
+  const s = await readSkill(req.body, req.uid);
   if ((await one('SELECT COUNT(*) AS n FROM skills WHERE user_id = ? AND active = 1', req.uid)).n >= 12) fail(400, 'You can list up to 12 skills');
   const r = await run('INSERT INTO skills (user_id, category, title, description, price, duration, mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
     req.uid, s.category, s.title, s.description, s.price, s.duration, s.mode);
@@ -670,7 +709,7 @@ app.post('/api/me/skills', auth, async (req, res) => {
 app.put('/api/me/skills/:id', auth, async (req, res) => {
   const id = idParam(req.params.id);
   if (!await one('SELECT 1 FROM skills WHERE id = ? AND user_id = ? AND active = 1', id, req.uid)) fail(404, 'Skill not found');
-  const s = readSkill(req.body);
+  const s = await readSkill(req.body, req.uid);
   await run('UPDATE skills SET category = ?, title = ?, description = ?, price = ?, duration = ?, mode = ? WHERE id = ?',
     s.category, s.title, s.description, s.price, s.duration, s.mode, id);
   res.json({ skill: await one('SELECT * FROM skills WHERE id = ?', id) });
@@ -993,28 +1032,158 @@ app.get('/sitemap.xml', async (req, res) => {
     { loc: '/explore', priority: '0.9', freq: 'daily' },
     { loc: '/privacy', priority: '0.3', freq: 'monthly' },
     { loc: '/terms', priority: '0.3', freq: 'monthly' },
-    ...CATEGORIES.map((c) => ({ loc: `/explore?category=${c.id}`, priority: '0.7', freq: 'daily' })),
-    ...(await all('SELECT u.id, u.handle, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id, u.handle'))
-      .map((u) => ({ loc: u.handle ? `/${u.handle}` : `/member/${u.id}`, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
+    // Local search pages (practice, practice + city, practice + city + area, city)
+    ...(await allLandingPages()).map((pg) => ({ loc: pg.path, priority: pg.locality ? '0.6' : pg.city ? '0.8' : '0.7', freq: 'daily' })),
+    ...(await all('SELECT u.id, u.handle, u.photo, u.name, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id, u.handle, u.photo, u.name'))
+      .map((u) => ({ loc: u.handle ? `/${u.handle}` : `/member/${u.id}`, image: u.photo, imageTitle: u.name, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
   ];
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `  <url><loc>${escHtml(APP_URL + u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}<changefreq>${u.freq}</changefreq><priority>${u.priority}</priority></url>`).join('\n')}
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${urls.map((u) => `  <url><loc>${escHtml(APP_URL + u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}<changefreq>${u.freq}</changefreq><priority>${u.priority}</priority>${u.image && /^\/uploads\/[\w-]+\.jpg$/.test(u.image) ? `<image:image><image:loc>${escHtml(APP_URL + u.image)}</image:loc><image:title>${escHtml(u.imageTitle || '')}</image:title></image:image>` : ''}</url>`).join('\n')}
 </urlset>
 `);
 });
 
 const INDEX_HTML = fs.readFileSync(path.join(import.meta.dirname, 'public', 'index.html'), 'utf8');
+// Search Console / Bing ownership tags, if set (an alternative to the DNS check)
+const VERIFY_TAGS = [
+  process.env.GOOGLE_SITE_VERIFICATION && `
+  <meta name="google-site-verification" content="${escHtml(process.env.GOOGLE_SITE_VERIFICATION)}">`,
+  process.env.BING_SITE_VERIFICATION && `
+  <meta name="msvalidate.01" content="${escHtml(process.env.BING_SITE_VERIFICATION)}">`,
+].filter(Boolean).join('');
 const OG_IMAGE = fs.existsSync(path.join(import.meta.dirname, 'public', 'img', 'og-image.png')); // add a 1200x630 image here for link previews
 const SITE_TITLE = 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
 const SITE_DESC = 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.';
 const PAGE_ROUTES = [/^\/$/, /^\/admin$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/,
-  /^\/[a-z0-9-]{3,30}$/]; // last: someone's page name (an unknown name gives a 404)
+  /^\/[a-z0-9-]{3,40}(\/[a-z0-9-]+){1,3}$/, // local search pages: /yoga-classes/bengaluru, /practice/pottery/bengaluru/hennur
+  /^\/[a-z0-9-]{3,30}$/]; // last: someone's page name or a practice page (an unknown name gives a 404)
 
 /** Title, description, canonical address and readable fallback content for a page. */
+// ---------- search-engine content for each page ----------
+const abs = (u) => (String(u).startsWith('http') ? u : `${APP_URL}${u}`);
+const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+const crumbsLd = (crumbs) => ({
+  '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+  itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: c.name, item: abs(c.href) })),
+});
+const crumbsHtml = (crumbs) => `<nav class="crumbs" aria-label="Breadcrumb">${crumbs.map((c, i) => (i < crumbs.length - 1
+  ? `<a href="${escHtml(c.href)}">${escHtml(c.name)}</a>` : `<span aria-current="page">${escHtml(c.name)}</span>`)).join(' › ')}</nav>`;
+const faqLd = (faq) => ({
+  '@context': 'https://schema.org', '@type': 'FAQPage',
+  mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+});
+
+/** A member's profile: full text for search engines and structured data about their sessions. */
+async function memberSeo(u) {
+  const pageUrl = u.handle ? `/${u.handle}` : `/member/${u.id}`;
+  const skills = await all('SELECT category, title, description, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', u.id);
+  const reviews = await all(`SELECT r.rating, r.text, r.created_at, c.name AS client_name FROM reviews r JOIN users c ON c.id = r.client_id
+    WHERE r.provider_id = ? AND r.text <> '' ORDER BY r.created_at DESC LIMIT 5`, u.id);
+  const stats = await one('SELECT ROUND(AVG(rating), 1) AS avg, COUNT(*) AS n FROM reviews WHERE provider_id = ?', u.id);
+  const cats = await listCategories();
+  const where = [u.locality, u.city].filter(Boolean).join(', ');
+  const what = skills.slice(0, 2).map((s) => s.title).join(', ');
+  const main = skills[0] ? practiceInfo(skills[0].category, cats) : null;
+  const mode = { online: 'Online', in_person: 'In person', both: 'Online or in person' };
+  const crumbs = [{ name: 'Home', href: '/' }];
+  if (main) {
+    crumbs.push({ name: main.plural, href: landingPath({ category: skills[0].category }) });
+    if (u.city) crumbs.push({ name: `${main.plural} in ${u.city}`, href: landingPath({ category: skills[0].category, city: u.city }) });
+  }
+  crumbs.push({ name: u.name, href: pageUrl });
+  const prices = skills.map((s) => s.price);
+  const desc = skills.length
+    ? `${u.name}${where ? `, ${where}` : ''}: ${skills.map((s) => s.title).slice(0, 3).join(', ')}. From ${rupees(Math.min(...prices))} a session.${Number(stats.n) ? ` Rated ${stats.avg}/5 from ${stats.n} review${Number(stats.n) === 1 ? '' : 's'}.` : ''} Book on bookmyhour.in.`
+    : (u.tagline || `${u.name}${where ? ` from ${where}` : ''} on bookmyhour.in.`);
+  const bodyHtml = `${crumbsHtml(crumbs)}
+    ${u.tagline ? `<p class="lead">${escHtml(u.tagline)}</p>` : ''}
+    <p>${[where && `📍 ${escHtml(where)}`, u.languages && `Speaks ${escHtml(u.languages)}`].filter(Boolean).join(' · ')}</p>
+    ${u.bio ? `<h2>About ${escHtml(u.name.split(' ')[0])}</h2><p>${escHtml(u.bio)}</p>` : ''}
+    ${skills.length ? `<h2>Sessions</h2><ul>${skills.map((s) => `<li><b>${escHtml(s.title)}</b> · ${s.duration} min · ${mode[s.mode] || ''} · ${rupees(s.price)}${s.description ? `<br>${escHtml(s.description)}` : ''}</li>`).join('')}</ul>` : ''}
+    ${reviews.length ? `<h2>Reviews${Number(stats.n) ? ` (${stats.avg}/5 from ${stats.n})` : ''}</h2><ul>${reviews.map((r) => `<li>${'★'.repeat(r.rating)} “${escHtml(r.text)}” — ${escHtml(r.client_name.split(' ')[0])}</li>`).join('')}</ul>` : ''}
+    ${main ? `<p>See more <a href="${landingPath({ category: skills[0].category, city: u.city })}">${escHtml(main.plural.toLowerCase())}${u.city ? ` in ${escHtml(u.city)}` : ''}</a>.</p>` : ''}`;
+  const person = {
+    '@context': 'https://schema.org', '@type': 'Person', name: u.name, url: abs(pageUrl),
+    ...(u.tagline && { description: u.tagline }),
+    ...(/^\/uploads\/[\w-]+\.jpg$/.test(u.photo || '') && { image: abs(u.photo) }),
+    ...(u.city && { address: { '@type': 'PostalAddress', addressLocality: u.locality || u.city, addressRegion: u.city, addressCountry: 'IN' } }),
+    ...(u.languages && { knowsLanguage: u.languages.split(',').map((x) => x.trim()).filter(Boolean) }),
+    ...(skills.length && {
+      knowsAbout: [...new Set(skills.map((s) => practiceInfo(s.category, cats).search))],
+      makesOffer: skills.map((s) => ({
+        '@type': 'Offer', price: s.price, priceCurrency: 'INR', availability: 'https://schema.org/InStock', url: abs(pageUrl),
+        itemOffered: {
+          '@type': 'Service', name: s.title, ...(s.description && { description: s.description }),
+          serviceType: practiceInfo(s.category, cats).search, ...(u.city && { areaServed: { '@type': 'City', name: u.city } }),
+        },
+      })),
+    }),
+  };
+  return {
+    title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · bookmyhour.in`,
+    desc: desc.replace(/\s+/g, ' ').slice(0, 158),
+    canonical: pageUrl,
+    h1: u.name,
+    bodyHtml,
+    bodyClass: 'legal seo-page',
+    image: person.image,
+    ogType: 'profile',
+    noindex: !skills.length, // people who don't offer sessions are kept out of search results
+    jsonLd: [person, crumbsLd(crumbs)],
+  };
+}
+
+/** "Yoga teachers in Bengaluru": list, FAQ and links, for search engines. */
+async function landingSeo(d) {
+  const bodyHtml = `${crumbsHtml(d.crumbs)}
+    <p class="lead">${escHtml(d.intro)}</p>
+    ${d.members.length ? `<ol class="seo-list">${d.members.map((m) => `<li><a href="${escHtml(m.url)}"><b>${escHtml(m.name)}</b></a>${m.locality || m.city ? ` · ${escHtml([m.locality, m.city].filter(Boolean).join(', '))}` : ''} · ${escHtml(m.titles.slice(0, 2).join(', '))} · from ${rupees(m.from)}${m.review_count ? ` · ★ ${m.rating} (${m.review_count})` : ''}</li>`).join('')}</ol>` : ''}
+    ${d.faq.length ? `<h2>Frequently asked questions</h2>${d.faq.map((f) => `<h3>${escHtml(f.q)}</h3><p>${escHtml(f.a)}</p>`).join('')}` : ''}
+    ${d.related.length ? `<h2>Related searches</h2><ul>${d.related.map((r) => `<li><a href="${escHtml(r.href)}">${escHtml(r.label)}</a> (${r.count})</li>`).join('')}</ul>` : ''}`;
+  const jsonLd = [crumbsLd(d.crumbs)];
+  if (d.members.length) {
+    jsonLd.push({
+      '@context': 'https://schema.org', '@type': 'ItemList', name: d.h1,
+      itemListElement: d.members.slice(0, 50).map((m, i) => ({ '@type': 'ListItem', position: i + 1, url: abs(m.url), name: m.name })),
+    });
+  }
+  if (d.faq.length) jsonLd.push(faqLd(d.faq));
+  return { title: d.title, desc: d.desc, canonical: d.path, h1: d.h1, bodyHtml, bodyClass: 'legal seo-page', noindex: !d.count, jsonLd };
+}
+
+/** The home page: what the site is, popular searches, and the site's own structured data. */
+async function homeSeo() {
+  const pages = (await allLandingPages()).filter((pg) => pg.city && !pg.locality).slice(0, 24);
+  const popular = pages.length ? `<h2>Popular searches</h2><ul class="seo-links">${pages.map((pg) => `<li><a href="${escHtml(pg.path)}">${escHtml(pg.label)}</a></li>`).join('')}</ul>` : '';
+  return {
+    title: SITE_TITLE, desc: SITE_DESC, canonical: '/',
+    h1: 'bookmyhour.in: book an hour with trainers, mentors, healers, readers and teachers',
+    bodyHtml: ABOUT_HTML + popular, bodyClass: 'about-app',
+    jsonLd: [
+      {
+        '@context': 'https://schema.org', '@type': 'Organization', name: 'bookmyhour.in', url: `${APP_URL}/`,
+        logo: `${APP_URL}/img/logo-mark.svg`, email: 'hello@bookmyhour.in', areaServed: 'IN',
+        description: SITE_DESC,
+      },
+      {
+        '@context': 'https://schema.org', '@type': 'WebSite', name: 'bookmyhour.in', url: `${APP_URL}/`, inLanguage: 'en-IN',
+        potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${APP_URL}/explore?q={search_term_string}` }, 'query-input': 'required name=search_term_string' },
+      },
+    ],
+  };
+}
+
 async function pageSeo(p, query) {
-  const cat = CATEGORIES.find((c) => c.id === query.category);
-  if (p === '/') return { title: SITE_TITLE, desc: SITE_DESC, canonical: '/', h1: 'bookmyhour.in: book an hour with trainers, mentors, healers, readers and teachers', bodyHtml: ABOUT_HTML, bodyClass: 'about-app' };
+  // Local search pages first: /yoga-classes, /yoga-classes/bengaluru, /city/bengaluru, /practice/pottery/…
+  const landing = parseLandingPath(p);
+  if (landing) {
+    const d = await landingData(landing);
+    if (d) return landingSeo(d);
+    if (landing.citySlug || landing.added) return null; // unknown place or practice: 404
+  }
+  const cat = (await listCategories()).find((c) => c.id === query.category);
+  if (p === '/') return homeSeo();
   if (p === '/privacy') return { title: 'Privacy policy · bookmyhour.in', desc: 'How bookmyhour.in collects, uses and protects your information.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
   if (p === '/terms') return { title: 'Terms of use · bookmyhour.in', desc: 'The terms for using bookmyhour.in to list, find and book sessions.', canonical: '/terms', h1: 'Terms of use', bodyHtml: TERMS_HTML };
   if (p === '/explore') {
@@ -1022,6 +1191,8 @@ async function pageSeo(p, query) {
     const what = cat ? cat.name : 'Trainers, mentors, healers, readers and teachers';
     const where = city ? ` in ${city}` : '';
     const qs = new URLSearchParams({ ...(cat && { category: cat.id }), ...(city && { city }) });
+    // A practice (and city) filter is the same list as its search page, so point search engines there
+    if (cat) return { ...(await landingSeo(await landingData({ category: cat.id, citySlug: null, localitySlug: null }))), canonical: landingPath({ category: cat.id, city: city || null }), bodyHtml: '' };
     return {
       title: `${what}${where} · bookmyhour.in`,
       desc: cat ? `${cat.blurb} Browse ${cat.name.toLowerCase()} practitioners${where} on bookmyhour.in, see prices and reviews, and book an hour.` : SITE_DESC,
@@ -1033,28 +1204,15 @@ async function pageSeo(p, query) {
   // Custom page name, e.g. /priya-yoga (site pages like /admin are reserved words, so they skip this)
   const hm = !mm && !handleProblem(p.slice(1)) && p.match(/^\/([a-z0-9-]{3,30})$/);
   if (mm || hm) {
+    const cols = 'id, name, tagline, bio, city, locality, languages, handle, photo, email';
     const u = mm
-      ? await one('SELECT id, name, tagline, bio, city, locality, handle FROM users WHERE id = ?', Number(mm[1]))
-      : await one('SELECT id, name, tagline, bio, city, locality, handle FROM users WHERE handle = ?', hm[1]);
-    if (!u) return null;
-    const pageUrl = u.handle ? `/${u.handle}` : `/member/${u.id}`;
-    const skills = await all('SELECT title, price FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', u.id);
-    const where = [u.locality, u.city].filter(Boolean).join(', ');
-    const what = skills.slice(0, 2).map((s) => s.title).join(', ');
-    return {
-      title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · bookmyhour.in`,
-      desc: (u.tagline || u.bio || `${u.name}${where ? ` from ${where}` : ''} on bookmyhour.in.`).replace(/\s+/g, ' ').slice(0, 160),
-      canonical: pageUrl,
-      h1: u.name,
-      body: [u.tagline, where, skills.map((s) => `${s.title} from ₹${s.price}`).join(' · ')].filter(Boolean),
-      jsonLd: {
-        '@context': 'https://schema.org', '@type': 'Person', name: u.name, url: `${APP_URL}${pageUrl}`,
-        ...(u.tagline && { description: u.tagline }),
-        ...(u.city && { address: { '@type': 'PostalAddress', addressLocality: u.locality || u.city, addressRegion: u.city, addressCountry: 'IN' } }),
-        ...(skills.length && { knowsAbout: skills.map((s) => s.title) }),
-      },
-    };
+      ? await one(`SELECT ${cols} FROM users WHERE id = ?`, Number(mm[1]))
+      : await one(`SELECT ${cols} FROM users WHERE handle = ?`, hm[1]);
+    if (!u || String(u.email).toLowerCase() === SUPERADMIN_EMAIL) return null;
+    return memberSeo(u);
   }
+  // Any other multi-part address that isn't a page of the site is "not found"
+  if (/^\/[a-z0-9-]+\/[a-z0-9-]+/.test(p) && !/^\/(messages|member)\//.test(p)) return null;
   return { title: SITE_TITLE, desc: SITE_DESC, canonical: p, noindex: true }; // private pages
 }
 
@@ -1069,14 +1227,17 @@ app.get(/^\/(?!api\/|auth\/|uploads\/|dev\/|socket\.io\/).*/, async (req, res, n
   <meta name="description" content="${escHtml(t.desc)}">
   <link rel="canonical" href="${escHtml(url)}">
   ${t.noindex ? '<meta name="robots" content="noindex">' : ''}
-  <meta property="og:type" content="website">
+  <meta property="og:type" content="${t.ogType || 'website'}">
+  <meta property="og:locale" content="en_IN">${VERIFY_TAGS}
   <meta property="og:site_name" content="bookmyhour.in">
   <meta property="og:title" content="${escHtml(t.title)}">
   <meta property="og:description" content="${escHtml(t.desc)}">
   <meta property="og:url" content="${escHtml(url)}">
-  ${OG_IMAGE ? `<meta property="og:image" content="${escHtml(APP_URL)}/img/og-image.png">` : ''}
-  <meta name="twitter:card" content="${OG_IMAGE ? 'summary_large_image' : 'summary'}">${t.jsonLd ? `
-  <script type="application/ld+json">${JSON.stringify(t.jsonLd).replace(/</g, '\\u003c')}</script>` : ''}`;
+  ${t.image ? `<meta property="og:image" content="${escHtml(t.image)}">` : OG_IMAGE ? `<meta property="og:image" content="${escHtml(APP_URL)}/img/og-image.png">` : ''}
+  <meta name="twitter:card" content="${OG_IMAGE && !t.image ? 'summary_large_image' : 'summary'}">
+  <meta name="twitter:title" content="${escHtml(t.title)}">
+  <meta name="twitter:description" content="${escHtml(t.desc)}">${[].concat(t.jsonLd || []).map((ld) => `
+  <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`).join('')}`;
   // Readable text for crawlers and visitors without JavaScript; legal pages get their full text.
   const fallback = t.bodyHtml
     ? `<div class="container" data-ssr><article class="${t.bodyClass || 'legal'}"><h1>${escHtml(t.h1)}</h1>${t.bodyHtml}</article></div>`

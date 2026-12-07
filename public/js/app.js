@@ -11,6 +11,7 @@ import { editProfile } from './views/edit-profile.js';
 import { resetPassword, verifyEmail, resendVerification } from './views/account.js';
 import { privacy, terms } from './views/legal.js';
 import { adminPage } from './views/admin.js';
+import { landing } from './views/landing.js';
 
 // [pattern, view, page title, description] — titles help search engines and shared links.
 const routes = [
@@ -25,6 +26,8 @@ const routes = [
   [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information.'],
   [/^\/admin$/, adminPage, 'Admin'],
   [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
+  // Local search pages: /yoga-classes, /yoga-classes/bengaluru(/hennur), /city/bengaluru, /practice/pottery-classes/…
+  [/^\/(?:practice\/[a-z0-9-]+|personal-trainers|mentors|yoga-classes|tarot-readers|sound-healing|meditation-classes|reiki-healers|dance-classes|classes|city)(?:\/[a-z0-9-]+){0,2}$/, landing, 'Find a practitioner'],
   // Must stay last: someone's page link, e.g. /priya-yoga (the site's own pages above win)
   [/^\/([a-z0-9-]{3,30})$/, profileByHandle, 'Member profile'],
 ];

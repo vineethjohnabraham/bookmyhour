@@ -44,6 +44,7 @@ export async function profile(el, { match, params, signal }) {
           <div class="pmeta">
             ${place(m) ? `<span>${icon('pin', 16)} ${place(m)}</span>` : ''}
             ${m.languages ? `<span>${icon('globe', 16)} ${esc(m.languages)}</span>` : ''}
+            ${m.more ? `<span><a class="more-link" href="${esc(m.more.href)}">${icon('users', 16)} ${esc(m.more.label)}</a></span>` : ''}
           </div>
         </div>
         <div class="phead-actions">
