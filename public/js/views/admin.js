@@ -241,11 +241,11 @@ async function samples(body) {
     <div class="panel a-samples">
       <div class="panel-head"><h2>Sample practitioners</h2>${icon('users', 22)}</div>
       <p>Create practitioners across north Bengaluru (Hennur, Hebbal, Indiranagar, Marathahalli, Devanahalli, Yelahanka, Thanisandra and more), each with real-looking sessions, prices and weekly hours, so visitors can browse and request them.</p>
-      <p class="muted small">Their emails are <b>dummy+001@…</b> to <b>dummy+100@…</b> on the address below, so every booking email for them lands in that one mailbox. They all use the password you type here. It is not saved anywhere except as a secure hash. You currently have <b>${s.users.demo}</b> sample accounts.</p>
+      <p class="muted small">They log in as <b>dummy+001@…</b> to <b>dummy+100@…</b> on the address below, all with the password you type here (stored only as a secure hash, never in the code or the browser). No mailbox is needed: their booking emails are sent to your admin email, marked with which sample practitioner they are for. You currently have <b>${s.users.demo}</b> sample accounts.</p>
       <form id="a-demo" novalidate>
         <div class="form-error" hidden></div>
         <div class="row">
-          <label class="field"><span>Mailbox for their emails</span><input name="emailBase" type="email" value="dummy@bookmyhour.in" required></label>
+          <label class="field"><span>Login email pattern</span><input name="emailBase" type="email" value="dummy@bookmyhour.in" required></label>
           <label class="field"><span>How many</span><input name="count" type="number" min="1" max="200" value="100"></label>
         </div>
         <label class="field"><span>Password for all of them</span><input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required></label>

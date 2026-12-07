@@ -16,7 +16,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
         <div data-only="signup">
           <label class="field"><span>Your name</span><input name="name" autocomplete="name" placeholder="e.g. Priya Sharma"></label>
         </div>
-        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" required></label>
         <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></label>
         <p data-only="login" style="margin:-.5rem 0 1rem;text-align:right"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></p>
         <div data-only="signup">

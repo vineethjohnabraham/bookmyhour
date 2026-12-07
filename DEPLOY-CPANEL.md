@@ -114,7 +114,7 @@ Open **https://bookmyhour.in/admin** while logged in with the email in `ADMIN_EM
 - **Overview:** members, practitioners, bookings by status, messages, reviews and top localities.
 - **People:** search everyone. Use **Edit** to change any profile, **Password** to set a new one or email a reset link, **Log in as** to see the site as that person and answer their bookings and messages (use **Back to admin** at the top to return), and the bin icon to delete an account.
 - **Bookings:** every booking with practitioner and client, with **Cancel** for open bookings.
-- **Sample practitioners:** creates 100 practitioners across north Bengaluru. Their emails are `dummy+001@bookmyhour.in` … `dummy+100@bookmyhour.in`, which all deliver to the **dummy@bookmyhour.in** mailbox, so create that mailbox in cPanel → Email Accounts. You type their shared password on that page; it is not stored in the code. **Delete all sample accounts** removes them in one go.
+- **Sample practitioners:** creates 100 practitioners across north Bengaluru. They log in as `dummy+001@bookmyhour.in` … `dummy+100@bookmyhour.in` with the password you type on that page (it is not stored in the code). No mailbox is needed: emails meant for them are sent to your `ADMIN_EMAIL`, marked with which sample practitioner they are for. **Delete all sample accounts** removes them in one go.
 
 ## Updating the site later
 

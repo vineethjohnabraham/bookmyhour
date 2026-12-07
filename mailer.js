@@ -58,8 +58,18 @@ export function layout({ heading, intro, button, url, outro }) {
   return { html, text };
 }
 
+// Optional hook that can send someone's email elsewhere (used for sample accounts,
+// whose emails go to the site admin instead of a real mailbox).
+let redirect = null;
+export const setRecipientRedirect = (fn) => { redirect = fn; };
+
 /** `invite` (optional): { method: 'REQUEST' | 'CANCEL', content: '<.ics text>' } adds a calendar invite. */
 export async function sendMail({ to, subject, html, text, invite }) {
+  if (redirect) {
+    const r = await redirect(to);
+    if (r === false) return; // nowhere to send it
+    if (r) { subject = `[For ${r.label}] ${subject}`; to = r.to; }
+  }
   if (transport) {
     try {
       await transport.sendMail({

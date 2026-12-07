@@ -206,6 +206,10 @@ export function setMeta({ title, description } = {}) {
 export function enhancePasswords(root = document) {
   for (const input of root.querySelectorAll('input[type="password"]:not([data-eye])')) {
     input.dataset.eye = '1';
+    // When shown as text, stop phone keyboards capitalising or autocorrecting the password.
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('autocorrect', 'off');
+    input.setAttribute('spellcheck', 'false');
     const wrap = document.createElement('span');
     wrap.className = 'pw-wrap';
     input.parentNode.insertBefore(wrap, input);

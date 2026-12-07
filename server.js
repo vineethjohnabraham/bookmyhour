@@ -18,7 +18,7 @@ import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
 import { DbStore, sessionSecret } from './session-store.js';
-import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress } from './mailer.js';
+import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect } from './mailer.js';
 import {
   buildIcs, bookingForCal, feedBookings, calLinks, calendarRow, resetFeedToken, userByFeedToken, bookingInvite,
 } from './calendar.js';
@@ -148,7 +148,8 @@ function limited(key, max, windowMs) {
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.every((t) => now - t > 3600e3)) hits.delete(k); }, 600e3).unref();
 
 function newPassword(p) {
-  const password = typeof p === 'string' ? p : '';
+  // Spaces at the start or end are almost always added by a phone keyboard by accident.
+  const password = typeof p === 'string' ? p.trim() : '';
   if (password.length < 8) fail(400, 'Password must be at least 8 characters');
   if (password.length > 200) fail(400, 'Password is too long');
   return password;
@@ -195,6 +196,13 @@ const mailError = (e) => console.error('Email failed to send:', e.message);
 
 // Site owner alert for every new member. Set ADMIN_EMAIL (one or more addresses, comma-separated).
 const ADMIN_EMAILS = String(process.env.ADMIN_EMAIL || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+// Sample accounts have no real mailbox: their emails go to the admin, marked with who they were for.
+setRecipientRedirect(async (to) => {
+  const u = await one('SELECT name, email, is_demo FROM users WHERE email = ?', String(to).toLowerCase());
+  if (!u || !u.is_demo) return null;
+  return ADMIN_EMAILS.length ? { to: ADMIN_EMAILS.join(', '), label: `${u.name}, ${u.email}` } : false;
+});
 
 function notifyNewMember(u) {
   if (!ADMIN_EMAILS.length) return;
@@ -339,7 +347,7 @@ app.post('/api/me/password', auth, async (req, res) => {
   if (limited(`pw:${req.uid}`, 10, 15 * 60e3)) fail(429, 'Too many attempts. Please wait a few minutes.');
   const current = typeof req.body?.current === 'string' ? req.body.current : '';
   const row = await one('SELECT password_hash FROM users WHERE id = ?', req.uid);
-  if (!(await bcrypt.compare(current, row.password_hash))) fail(400, 'Your current password is incorrect');
+  if (!(await bcrypt.compare(current, row.password_hash)) && !(current !== current.trim() && await bcrypt.compare(current.trim(), row.password_hash))) fail(400, 'Your current password is incorrect');
   const password = newPassword(req.body?.password);
   if (password === current) fail(400, 'Your new password must be different');
   await run('UPDATE users SET password_hash = ? WHERE id = ?', await bcrypt.hash(password, 10), req.uid);
@@ -352,7 +360,10 @@ app.post('/api/auth/login', async (req, res) => {
   const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
   const password = typeof b.password === 'string' ? b.password : '';
   const u = await one('SELECT id, password_hash FROM users WHERE email = ?', email);
-  if (!u || !(await bcrypt.compare(password, u.password_hash))) fail(401, 'Email or password is incorrect');
+  // Exact match first; then without stray spaces a phone keyboard may have added.
+  const matches = u && ((await bcrypt.compare(password, u.password_hash)) ||
+    (password !== password.trim() && (await bcrypt.compare(password.trim(), u.password_hash))));
+  if (!matches) fail(401, 'Email or password is incorrect');
   await login(req, u.id);
   res.json({ user: await getMe(u.id), counts: await counts(u.id) });
 });
