@@ -18,6 +18,7 @@ import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
+import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect } from './mailer.js';
 import {
@@ -41,6 +42,7 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const SECRET = sessionSecret();
+setPlacesSecret(SECRET);
 const sessionMw = session({
   name: 'bmh.sid',
   secret: SECRET,
@@ -282,8 +284,9 @@ async function sendMessage(fromId, toId, body, kind = 'text') {
 
 // ---------- meta ----------
 app.get('/api/meta', async (req, res) => {
+  const used = (await all("SELECT city FROM users WHERE city <> '' GROUP BY city")).map((r) => r.city);
   res.json({
-    categories: CATEGORIES, cities: CITIES, modes: MODES, durations: DURATIONS,
+    categories: CATEGORIES, cities: [...new Set([...CITIES, ...used])].sort((a, b) => a.localeCompare(b)), modes: MODES, durations: DURATIONS,
     today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
     demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
     stats: {
@@ -302,8 +305,8 @@ app.post('/api/auth/signup', async (req, res) => {
   const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Please enter a valid email address');
   const password = newPassword(b.password);
-  const city = text(b.city, 40, { label: 'City' });
-  const locality = text(b.locality, 60, { label: 'Locality' });
+  const place = readPlace(b);
+  const { city, locality } = place || { city: '', locality: '' };
   if (await one('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'An account with this email already exists. Try logging in.');
   let handle = null;
   if (typeof b.handle === 'string' && b.handle.trim()) {
@@ -314,8 +317,8 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    'INSERT INTO users (name, email, password_hash, city, locality, is_provider, avatar_hue, handle) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    name, email, hash, city, locality, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle,
+    'INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle,
   ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
@@ -423,6 +426,25 @@ app.get('/api/auth/me', async (req, res) => {
   const user = id ? await getMe(id) : null;
   if (user && req.session.adminId) user.acting_as = true; // an admin is viewing the site as this person
   res.json({ user, counts: user ? await counts(id) : { unread: 0, pending: 0 } });
+});
+
+// ---------- location search (OpenStreetMap) ----------
+// A location is only accepted if it was picked from these results (each carries a signature).
+function readPlace(b) {
+  if (b.place === null || b.place === undefined || b.place === '') return null;
+  const place = verifyPlace(b.place);
+  if (!place) fail(400, 'Please choose your area from the suggestions list.');
+  return place;
+}
+
+app.get('/api/places', async (req, res) => {
+  if (limited(`places:${req.ip}`, 90, 60e3)) fail(429, 'Too many searches. Please wait a moment.');
+  try {
+    res.set('Cache-Control', 'private, max-age=3600').json({ places: await searchPlaces(req.query.q) });
+  } catch (e) {
+    console.error('Place search failed:', e.message);
+    fail(503, 'Location search is not available right now. Please try again in a minute.');
+  }
 });
 
 // ---------- page names (bookmyhour.in/<handle>) ----------
@@ -570,13 +592,17 @@ app.put('/api/me', auth, async (req, res) => {
   const name = text(b.name, 60, { required: true, label: 'Name' });
   const tagline = text(b.tagline, 120, { label: 'Tagline' });
   const bio = text(b.bio, 1500, { label: 'About you' });
-  const city = text(b.city, 40, { label: 'City' });
-  const locality = text(b.locality, 60, { label: 'Locality' });
   const languages = text(b.languages, 100, { label: 'Languages' });
   const interests = (Array.isArray(b.interests) ? b.interests : []).filter((i) => CATEGORY_IDS.includes(i));
   const hue = b.avatar_hue === undefined ? (await getUser(req.uid)).avatar_hue : int(b.avatar_hue, 0, 359, 'Avatar colour');
-  await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, city = ?, locality = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
-    name, tagline, bio, city, locality, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
+  await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
+    name, tagline, bio, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
+  // Location only changes when they picked a new place (or cleared it)
+  if ('place' in b) {
+    const place = readPlace(b);
+    await run('UPDATE users SET city = ?, locality = ?, lat = ?, lng = ? WHERE id = ?',
+      place?.city || '', place?.locality || '', place?.lat ?? null, place?.lng ?? null, req.uid);
+  }
   res.json({ user: await getMe(req.uid) });
 });
 

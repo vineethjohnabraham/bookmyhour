@@ -4,6 +4,7 @@ import { $, esc, icon, avatar, money, fmtHour, WEEKDAYS, MODE_TEXT, needLogin, o
 import { resendVerification } from './account.js';
 import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
+import { placeInput, wirePlace } from '../place-ui.js';
 
 /**
  * Crop a picked image to a square (biased towards the top for portraits, where
@@ -44,7 +45,7 @@ export async function editProfile(el) {
   const me = state.me;
   let mySkills = skills;
   let avail = member.availability.map((a) => ({ ...a }));
-  const { categories, cities } = state.meta;
+  const { categories } = state.meta;
 
   el.innerHTML = `
   ${pageBand('Your space', 'My <em>profile</em>', '', `<a class="btn" href="/member/${me.id}">${icon('eye', 18)} See my public profile</a>`)}
@@ -68,10 +69,7 @@ export async function editProfile(el) {
         <label class="field"><span>Name</span><input name="name" value="${esc(me.name)}" maxlength="60" required></label>
         <label class="field"><span>Tagline</span><input name="tagline" value="${esc(me.tagline)}" maxlength="120" placeholder="e.g. Certified yoga teacher · Gentle classes for all ages"></label>
         <label class="field"><span>About you</span><textarea name="bio" maxlength="1500" placeholder="Your story, experience and what people can expect.">${esc(me.bio)}</textarea></label>
-        <div class="row">
-          <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities.map((c) => `<option ${c === me.city ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
-          <label class="field"><span>Locality / area</span><input name="locality" value="${esc(me.locality)}" maxlength="60" placeholder="e.g. Koramangala"></label>
-        </div>
+        <div class="field"><span>Your area</span>${placeInput({ value: [me.locality, me.city].filter(Boolean).join(', ') })}</div>
         <label class="field"><span>Languages</span><input name="languages" value="${esc(me.languages)}" maxlength="100" placeholder="e.g. English, Hindi, Tamil"></label>
         <p class="label">I'd like to try</p>
         <div class="toggle-grid" style="margin-bottom:1.2rem">
@@ -220,19 +218,23 @@ export async function editProfile(el) {
 
   // ----- profile -----
 
+  const placeState = wirePlace($('#profile-form', el));
   $('#profile-form', el).addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.target;
     const btn = $('button[type=submit]', form);
     const fd = new FormData(form);
+    const loc = placeState();
+    if (loc.pending) return toast('Please choose your area from the suggestions list', 'bad');
     busy(btn, true, 'Saving');
     try {
       const { user } = await api('/me', {
         method: 'PUT',
         body: {
-          name: fd.get('name'), tagline: fd.get('tagline'), bio: fd.get('bio'), city: fd.get('city'),
-          locality: fd.get('locality'), languages: fd.get('languages'), interests: fd.getAll('interests'),
+          name: fd.get('name'), tagline: fd.get('tagline'), bio: fd.get('bio'),
+          languages: fd.get('languages'), interests: fd.getAll('interests'),
           is_provider: fd.has('is_provider'),
+          ...(loc.changed && { place: loc.place }), // only sent when they picked a new area (or cleared it)
         },
       });
       setMe(user, state.counts);

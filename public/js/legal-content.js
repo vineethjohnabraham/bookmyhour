@@ -45,6 +45,7 @@ export const PRIVACY_HTML = `
 <h2>4. Who we share information with</h2>
 <ul>
   <li><b>Service providers</b> that help us run the site: our web and database hosting, and our email provider. They process data only on our behalf.</li>
+  <li><b>Location search:</b> when you type your area, the text you type (not your name or account) is sent to the OpenStreetMap-based Photon search service to suggest matching places. We save only the place you choose (area, city and its map position).</li>
   <li><b>Authorities</b>, if the law requires it.</li>
 </ul>
 

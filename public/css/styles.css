@@ -764,3 +764,18 @@ input::-ms-reveal, input::-ms-clear { display: none; } /* Edge's own eye, so the
 .handle-chip:hover { border-color: var(--ink); }
 .share-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; }
 @media (max-width: 480px) { .handle-prefix { padding-left: .7rem; font-size: .85rem; } }
+
+/* location search box */
+.place-box { position: relative; }
+.place-box .place-ic { position: absolute; left: .9rem; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; display: flex; }
+.place-box input { padding-left: 2.6rem !important; }
+.place-list { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; margin: 0; padding: .35rem; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); max-height: 320px; overflow-y: auto; }
+.place-list li[data-i] { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border-radius: 12px; cursor: pointer; min-height: 48px; }
+.place-list li[data-i] .ic { color: var(--muted); flex: none; }
+.place-list li[data-i] span { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.place-list li[data-i] small { color: var(--muted); font-size: .84rem; }
+.place-list li.active, .place-list li[data-i]:hover { background: var(--bg-2); }
+.place-credit { font-size: .72rem; color: var(--muted); padding: .35rem .7rem .15rem; text-align: right; }
+.place-status { min-height: 1.3rem; margin: .4rem 0 .1rem; font-size: .9rem; display: flex; align-items: center; gap: .35rem; }
+.place-status.ok { color: #1f7a32; }
+.place-status.bad { color: var(--bad); }

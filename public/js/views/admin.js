@@ -103,7 +103,6 @@ async function people(body) {
 
 async function editUser(u, reload) {
   const { user } = await api(`/admin/users/${u.id}`);
-  const cities = state.meta.cities.map((c) => `<option ${c === user.city ? 'selected' : ''}>${esc(c)}</option>`).join('');
   const m = openModal(`
     <h2>Edit ${esc(user.name)}</h2>
     <form id="a-edit" novalidate>
@@ -115,7 +114,7 @@ async function editUser(u, reload) {
       <label class="field"><span>Tagline</span><input name="tagline" value="${esc(user.tagline)}" maxlength="120"></label>
       <label class="field"><span>About</span><textarea name="bio" maxlength="1500">${esc(user.bio)}</textarea></label>
       <div class="row">
-        <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities}</select></label>
+        <label class="field"><span>City</span><input name="city" value="${esc(user.city)}" maxlength="40"></label>
         <label class="field"><span>Locality</span><input name="locality" value="${esc(user.locality)}" maxlength="60"></label>
       </div>
       <label class="field"><span>Languages</span><input name="languages" value="${esc(user.languages)}" maxlength="100"></label>

@@ -2,9 +2,9 @@ import { api } from './api.js';
 import { state, setMe } from './state.js';
 import { $, esc, icon, openModal, toast, busy, navigate } from './ui.js';
 import { handleInput, wireHandle } from './handle-ui.js';
+import { placeInput, wirePlace } from './place-ui.js';
 
 export function openAuth(mode = 'login', { onDone } = {}) {
-  const cities = state.meta.cities.map((c) => `<option>${esc(c)}</option>`).join('');
   const m = openModal(`
     <div id="auth-main">
       <h2 id="auth-title"></h2>
@@ -21,10 +21,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
         <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></label>
         <p data-only="login" style="margin:-.5rem 0 1rem;text-align:right"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></p>
         <div data-only="signup">
-          <div class="row">
-            <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities}</select></label>
-            <label class="field"><span>Locality / area</span><input name="locality" placeholder="e.g. Indiranagar"></label>
-          </div>
+          <div class="field"><span>Your area <small>(so people nearby can find you)</small></span>${placeInput()}</div>
           <p class="label">I'm here to</p>
           <div class="toggle-grid" style="margin-bottom:1.2rem">
             <label class="check"><input type="radio" name="goal" value="learn" checked> ${icon('calendar', 18)} Book sessions</label>
@@ -74,7 +71,8 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     form.requestSubmit();
   }));
   setMode(mode);
-  const handleState = wireHandle(form, { nameInput: form.name, localityInput: form.locality, optional: true });
+  const placeState = wirePlace(form);
+  const handleState = wireHandle(form, { nameInput: form.name, optional: true });
 
   // ----- forgot password -----
   const forgot = $('#forgot-form', m.el);
@@ -116,6 +114,11 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     const btn = $('button[type=submit]', form);
     errBox.hidden = true;
     const f = Object.fromEntries(new FormData(form));
+    if (mode === 'signup') {
+      const loc = placeState();
+      if (loc.pending) { errBox.textContent = 'Please choose your area from the suggestions list, or leave it empty.'; errBox.hidden = false; return; }
+      if (loc.place) f.place = loc.place;
+    }
     if (mode === 'signup' && f.handle) {
       const hs = handleState();
       if (!hs.ok) { errBox.textContent = 'Please choose a different page link, or leave it empty.'; errBox.hidden = false; return; }
