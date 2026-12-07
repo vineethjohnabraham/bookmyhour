@@ -1,0 +1,149 @@
+import { api } from './api.js';
+import { state, setMe } from './state.js';
+import { $, esc, icon, openModal, toast, busy, navigate } from './ui.js';
+
+export function openAuth(mode = 'login', { onDone } = {}) {
+  const cities = state.meta.cities.map((c) => `<option>${esc(c)}</option>`).join('');
+  const m = openModal(`
+    <div id="auth-main">
+      <h2 id="auth-title"></h2>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" data-tab="login">Log in</button>
+        <button type="button" data-tab="signup">Join free</button>
+      </div>
+      <form id="auth-form" novalidate>
+        <div class="form-error" hidden></div>
+        <div data-only="signup">
+          <label class="field"><span>Your name</span><input name="name" autocomplete="name" placeholder="e.g. Priya Sharma"></label>
+        </div>
+        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></label>
+        <p data-only="login" style="margin:-.5rem 0 1rem;text-align:right"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></p>
+        <div data-only="signup">
+          <div class="row">
+            <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities}</select></label>
+            <label class="field"><span>Locality / area</span><input name="locality" placeholder="e.g. Indiranagar"></label>
+          </div>
+          <p class="label">I'm here to</p>
+          <div class="toggle-grid" style="margin-bottom:1.2rem">
+            <label class="check"><input type="radio" name="goal" value="learn" checked> ${icon('calendar', 18)} Book sessions</label>
+            <label class="check"><input type="radio" name="goal" value="offer"> ${icon('trophy', 18)} Offer my skills</label>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit"></button>
+      </form>
+      ${state.meta.demoAccounts ? `<div class="demo-hint" data-only="login">
+        <b>Just looking around?</b> Try a sample account:
+        <button type="button" data-demo="ananya@example.com">Ananya (books sessions)</button> or
+        <button type="button" data-demo="arjun@example.com">Arjun (trainer)</button>
+      </div>` : ''}
+    </div>
+    <div id="auth-forgot" hidden>
+      <h2>Forgot password</h2>
+      <p class="muted">Enter the email you signed up with and we'll send you a link to choose a new password.</p>
+      <form id="forgot-form" novalidate>
+        <div class="form-error" hidden></div>
+        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Send reset link</button>
+      </form>
+      <div id="forgot-done" hidden>
+        <div class="demo-hint" style="margin-top:0"><b>Check your inbox.</b> If an account exists for <span id="forgot-email"></span>, a reset link is on its way. It expires in 1 hour. Check spam if you can't see it.</div>
+        ${state.meta.devMail ? '<p class="muted small" style="margin-top:1rem">Running locally without email set up: open the <a href="/dev/outbox" target="_blank" rel="noopener">dev mailbox</a> to see it.</p>' : ''}
+      </div>
+      <p style="margin:1.2rem 0 0"><button type="button" class="link-btn" id="back-login">${icon('arrowLeft', 15)} Back to log in</button></p>
+    </div>`);
+
+  const form = $('#auth-form', m.el);
+  const errBox = $('.form-error', form);
+
+  const setMode = (next) => {
+    mode = next;
+    $('#auth-title', m.el).textContent = mode === 'login' ? 'Welcome back' : 'Join bookmyhour.in';
+    m.el.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === mode));
+    m.el.querySelectorAll('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== mode; });
+    $('button[type=submit]', form).textContent = mode === 'login' ? 'Log in' : 'Create my account';
+    form.password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    errBox.hidden = true;
+  };
+  m.el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.tab)));
+  m.el.querySelectorAll('[data-demo]').forEach((b) => b.addEventListener('click', () => {
+    form.email.value = b.dataset.demo;
+    form.password.value = 'demo1234';
+    form.requestSubmit();
+  }));
+  setMode(mode);
+
+  // ----- forgot password -----
+  const forgot = $('#forgot-form', m.el);
+  $('#forgot-link', m.el).addEventListener('click', () => {
+    $('#auth-main', m.el).hidden = true;
+    $('#auth-forgot', m.el).hidden = false;
+    forgot.email.value = form.email.value;
+    forgot.email.focus();
+  });
+  $('#back-login', m.el).addEventListener('click', () => {
+    $('#auth-forgot', m.el).hidden = true;
+    $('#auth-main', m.el).hidden = false;
+    forgot.hidden = false;
+    $('#forgot-done', m.el).hidden = true;
+  });
+  forgot.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', forgot);
+    const fErr = $('.form-error', forgot);
+    fErr.hidden = true;
+    const email = forgot.email.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { fErr.textContent = 'Please enter a valid email address'; fErr.hidden = false; return; }
+    busy(btn, true, 'Sending');
+    try {
+      await api('/auth/forgot', { method: 'POST', body: { email } });
+      $('#forgot-email', m.el).textContent = email;
+      forgot.hidden = true;
+      $('#forgot-done', m.el).hidden = false;
+    } catch (err) {
+      fErr.textContent = err.message;
+      fErr.hidden = false;
+    }
+    busy(btn, false);
+  });
+
+  // ----- log in / sign up -----
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type=submit]', form);
+    errBox.hidden = true;
+    const f = Object.fromEntries(new FormData(form));
+    busy(btn, true);
+    try {
+      const r = mode === 'login'
+        ? await api('/auth/login', { method: 'POST', body: { email: f.email, password: f.password } })
+        : await api('/auth/signup', { method: 'POST', body: { ...f, is_provider: f.goal === 'offer' } });
+      setMe(r.user, r.counts);
+      m.close();
+      if (mode === 'signup') {
+        toast(`Welcome aboard, ${r.user.name.split(' ')[0]}! We've emailed you a link to confirm your address.`, 'ok', 6000);
+        if (r.user.is_provider) { navigate('/profile'); return; }
+      } else {
+        toast(`Welcome back, ${r.user.name.split(' ')[0]}`, 'ok');
+      }
+      onDone?.(r.user);
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+      busy(btn, false);
+    }
+  });
+  return m;
+}
+
+export function requireLogin(then, mode = 'login') {
+  if (state.me) return then(state.me);
+  openAuth(mode, { onDone: then });
+}
+
+export async function logout() {
+  await api('/auth/logout', { method: 'POST' });
+  setMe(null);
+  toast('You have been logged out. See you soon.');
+  navigate('/');
+}

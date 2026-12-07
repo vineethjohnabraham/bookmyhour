@@ -1,0 +1,277 @@
+import { api } from '../api.js';
+import { state } from '../state.js';
+import { requireLogin } from '../auth.js';
+import { art, CAT_ART } from '../art.js';
+import { addToCalendar } from '../calendar-ui.js';
+import {
+  $, esc, icon, avatar, bigName, initials, cat, money, fmtDate, fmtMin, fmtHour, addDays, dateObj, WEEKDAYS,
+  MODE_TEXT, modeLabel, stars, place, timeAgo, openModal, toast, busy, navigate, setMeta,
+} from '../ui.js';
+
+export async function profile(el, { match, params, signal }) {
+  const id = Number(match[1]);
+  const { member: m } = await api(`/members/${id}`);
+  setMeta({
+    title: `${m.name}${m.skills?.length ? ` · ${m.skills.map((s) => s.title).slice(0, 2).join(', ')}` : ''}`,
+    description: (m.tagline || m.bio || `${m.name} on bookmyhour.in`).slice(0, 160),
+  });
+  const isMe = state.me?.id === m.id;
+  const isPro = m.skills.length > 0;
+  const first = esc(m.name.split(' ')[0]);
+  const since = new Date(m.created_at).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+  const minPrice = isPro ? Math.min(...m.skills.map((s) => s.price)) : 0;
+  const availByDay = WEEKDAYS.map((_, d) => m.availability.filter((a) => a.weekday === d));
+
+  el.innerHTML = `
+  <div class="container">
+    <div class="phead">
+      <div class="phead-cover" aria-hidden="true">${art.clock('')}${art[CAT_ART[m.skills[0]?.category] || 'star']('')}${art.star('')}</div>
+      <div class="phead-main">
+        ${avatar(m, 'xl')}
+        <div class="phead-id">
+          <span class="eyebrow">${isPro ? [...new Set(m.skills.map((s) => cat(s.category).name))].map(esc).join(' · ') : 'Here to learn'}</span>
+          <h1>${esc(m.name)}</h1>
+          ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ''}
+          <div class="pmeta">
+            ${place(m) ? `<span>${icon('pin', 16)} ${place(m)}</span>` : ''}
+            ${m.languages ? `<span>${icon('globe', 16)} ${esc(m.languages)}</span>` : ''}
+          </div>
+        </div>
+        <div class="phead-actions">
+          ${isMe
+            ? `<a class="btn btn-primary" href="/profile">${icon('edit', 18)} Edit profile</a>`
+            : `${m.can_message ? `<button class="btn" id="msg-btn">${icon('message', 18)} Message</button>` : ''}
+               ${isPro ? `<a class="btn btn-primary" href="#book" id="jump-book">${icon('calendar', 18)} Book a session</a>` : ''}`}
+        </div>
+      </div>
+      <div class="statstrip">
+        ${isPro ? `
+          <div class="hl"><b>${m.review_count ? Number(m.rating).toFixed(1) : '–'}</b><span>Rating</span></div>
+          <div><b>${m.review_count}</b><span>Reviews</span></div>
+          <div><b>${m.sessions_done}</b><span>Sessions done</span></div>
+          <div><b>${money(minPrice)}</b><span>From</span></div>
+          <div><b>${since}</b><span>Joined</span></div>`
+        : `
+          <div class="hl"><b>${m.interests.length}</b><span>Interests</span></div>
+          <div><b>${esc(m.city || '–')}</b><span>City</span></div>
+          <div><b>${since}</b><span>Joined</span></div>`}
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <div class="profile-grid">
+      <div>
+        ${m.bio ? `<div class="panel"><div class="panel-head"><h2>About ${first}</h2></div><p style="white-space:pre-line;margin:0">${esc(m.bio)}</p></div>` : ''}
+
+        ${isPro ? `<div class="panel">
+          <div class="panel-head"><h2>Sessions</h2><span class="muted">${m.skills.length} offered</span></div>
+          ${m.skills.map((s) => `<div class="session">
+              <span class="session-ic c-${s.category}">${icon(s.category, 26)}</span>
+              <div>
+                <span class="kicker">${esc(cat(s.category).name)}</span>
+                <h4>${esc(s.title)}</h4>
+                ${s.description ? `<p>${esc(s.description)}</p>` : ''}
+                <div class="tags"><span class="tag">${icon('clock', 14)} ${s.duration} min</span><span class="tag">${modeLabel(s.mode)}</span></div>
+              </div>
+              <div class="price"><b>${money(s.price)}</b>${isMe ? '' : `<button class="btn btn-sm btn-dark" data-pick="${s.id}">Book</button>`}</div>
+            </div>`).join('')}
+        </div>` : ''}
+
+        ${m.interests.length ? `<div class="panel"><div class="panel-head"><h2>${isPro ? 'Also into' : 'Wants to try'}</h2></div>
+          <div class="tags">${m.interests.map((i) => `<span class="tag">${icon(i, 15)} ${esc(cat(i).name)}</span>`).join('')}</div>
+          ${!isPro && !isMe ? `<p class="muted" style="margin:1rem 0 0">Offer one of these? Send ${first} a message.</p>` : ''}</div>` : ''}
+
+        ${isPro ? `<div class="panel">
+          <div class="panel-head"><h2>Reviews</h2>${m.review_count ? `<span class="rating">${icon('starFill', 16)} ${Number(m.rating).toFixed(1)} <small>/ ${m.review_count}</small></span>` : ''}</div>
+          ${m.reviews.length ? m.reviews.map((r) => `
+            <div class="review">
+              ${avatar({ name: r.client_name, photo: r.client_photo }, 'md')}
+              <div>
+                <b>${esc(r.client_name)}</b> <span class="muted small">· ${esc(r.skill_title)} · ${timeAgo(r.created_at)}</span><br>
+                ${stars(r.rating, 15)}
+                ${r.text ? `<p>${esc(r.text)}</p>` : ''}
+              </div>
+            </div>`).join('') : '<p class="muted" style="margin:0">No reviews yet.</p>'}
+        </div>` : ''}
+      </div>
+
+      <div>
+        ${isPro && !isMe ? `<div class="book" id="book">
+          <div class="book-head"><h3>Book a session</h3>${icon('calendar', 24)}</div>
+          <div class="book-body">
+            <p class="label"><b>01</b> Session</p>
+            <div class="skill-pick">
+              ${m.skills.map((s, i) => `<label><input type="radio" name="skill" value="${s.id}" ${i === 0 ? 'checked' : ''}>
+                <span class="sp-title">${esc(s.title)}<small>${s.duration} min · ${MODE_TEXT[s.mode]}</small></span>
+                <span class="sp-price">${money(s.price)}</span></label>`).join('')}
+            </div>
+            <p class="label"><b>02</b> Day</p>
+            <div class="date-strip" id="dates"></div>
+            <p class="label"><b>03</b> Time</p>
+            <div class="slot-grid" id="slots"></div>
+            <div id="mode-wrap"></div>
+            <label class="field"><span>Note for ${first} <small>(optional)</small></span>
+              <textarea id="note" maxlength="500" placeholder="First time? Any injuries? Anything they should know." style="min-height:80px"></textarea></label>
+            <div class="summary" id="summary" hidden></div>
+            <button class="btn btn-primary btn-lg btn-block" id="book-btn" disabled>Choose a time</button>
+            <p class="muted small" style="text-align:center;margin:.8rem 0 0">No payment now. ${first} confirms your request and you can sort out the details in chat.</p>
+          </div>
+        </div>` : ''}
+
+        ${isPro ? `<div class="panel">
+          <div class="panel-head"><h2>Hours</h2>${icon('clock', 22)}</div>
+          <div class="hours">
+            ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<div class="${availByDay[d].length ? '' : 'off'}"><b>${WEEKDAYS[d].slice(0, 3)}</b>
+              <span>${availByDay[d].length ? availByDay[d].map((a) => `${fmtHour(a.start_hour)} – ${fmtHour(a.end_hour)}`).join(', ') : 'Closed'}</span></div>`).join('')}
+          </div>
+        </div>` : ''}
+
+        ${isMe ? `<div class="panel"><div class="panel-head"><h2>Your public page</h2></div><p class="muted" style="margin:0">This is how others see you. Add sessions, hours and a short bio to get booked.</p></div>` : ''}
+      </div>
+    </div>
+  </div>
+  ${isPro && !isMe ? `<div class="book-bar" id="book-bar" hidden>
+    <div><small>From</small><b>${money(minPrice)}</b></div>
+    <button class="btn btn-primary" id="bar-book">Book a time ${icon('arrowRight', 18, 'ic-go')}</button>
+  </div>` : ''}`;
+
+  $('#msg-btn', el)?.addEventListener('click', () => requireLogin(() => { navigate(`/messages/${m.id}`); }));
+  $('#jump-book', el)?.addEventListener('click', (e) => { e.preventDefault(); $('#book', el).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+
+  if (isPro && !isMe) {
+    setupBooking(el, m, params);
+    // Phones: a sticky "Book a time" bar until the booking box is on screen
+    const bar = $('#book-bar', el), book = $('#book', el);
+    $('#bar-book', el).addEventListener('click', () => book.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    let ticking = false;
+    const update = () => { ticking = false; bar.hidden = book.getBoundingClientRect().top < innerHeight - 140; };
+    const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } };
+    addEventListener('scroll', onScroll, { passive: true, signal });
+    addEventListener('resize', onScroll, { passive: true, signal });
+    update();
+  }
+}
+
+function setupBooking(el, m, params) {
+  const sel = { skillId: m.skills[0].id, date: null, start: null, mode: null };
+  const today = state.meta.today;
+  const workDays = new Set(m.availability.map((a) => a.weekday));
+  const skill = () => m.skills.find((s) => s.id === sel.skillId);
+  const first = esc(m.name.split(' ')[0]);
+
+  const days = Array.from({ length: 30 }, (_, i) => addDays(today, i));
+  const datesEl = $('#dates', el);
+  datesEl.innerHTML = days.map((d) => {
+    const open = workDays.has(dateObj(d).getDay());
+    const label = d === today ? 'Today' : fmtDate(d, { weekday: 'short' });
+    return `<button class="date-btn" data-date="${d}" ${open ? '' : 'disabled'} aria-label="${fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long' })}">
+      <small>${label}</small><b>${dateObj(d).getDate()}</b><small>${fmtDate(d, { month: 'short' })}</small></button>`;
+  }).join('');
+
+  const slotsEl = $('#slots', el);
+  const modeWrap = $('#mode-wrap', el);
+  const btn = $('#book-btn', el);
+  const summary = $('#summary', el);
+
+  function renderSummary() {
+    const s = skill();
+    if (s.mode === 'both') {
+      if (!modeWrap.innerHTML) {
+        modeWrap.innerHTML = `<p class="label"><b>04</b> Format</p>
+          <div class="toggle-grid" style="margin-bottom:1.2rem">
+            <label class="check"><input type="radio" name="bmode" value="online"> ${icon('monitor', 18)} Online</label>
+            <label class="check"><input type="radio" name="bmode" value="in_person"> ${icon('pin', 18)} In person</label>
+          </div>`;
+        modeWrap.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { sel.mode = i.value; renderSummary(); }));
+      }
+    } else {
+      modeWrap.innerHTML = '';
+      sel.mode = s.mode;
+    }
+    const picked = sel.date && sel.start !== null;
+    const ready = picked && sel.mode;
+    btn.disabled = !ready;
+    btn.innerHTML = ready ? `Request booking ${icon('arrowRight', 20, 'ic-go')}` : picked ? 'Choose online or in person' : 'Choose a time';
+    summary.hidden = !picked;
+    if (picked) {
+      summary.innerHTML = `
+        <div><span>${esc(s.title)}</span><span>${s.duration} min</span></div>
+        <div><span>${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${fmtMin(sel.start)}</span></div>
+        ${sel.mode ? `<div><span>${MODE_TEXT[sel.mode]}</span><span></span></div>` : ''}
+        <div class="total"><span>Total</span><span>${money(s.price)}</span></div>`;
+    }
+  }
+
+  async function loadSlots() {
+    sel.start = null;
+    renderSummary();
+    if (!sel.date) { slotsEl.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:0">Pick a day to see open times.</p>'; return; }
+    slotsEl.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:0">Loading times…</p>';
+    const { slots } = await api(`/members/${m.id}/slots?date=${sel.date}&skillId=${sel.skillId}`);
+    if (!slots.length) { slotsEl.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:0">No open times this day. Try another day.</p>'; return; }
+    slotsEl.innerHTML = slots.map((s) => `<button class="slot-btn" data-start="${s.start}" ${s.free ? '' : 'disabled title="Already booked"'}>${s.label}</button>`).join('');
+  }
+
+  function pickDate(d) {
+    sel.date = d;
+    datesEl.querySelectorAll('.date-btn').forEach((b) => b.classList.toggle('active', b.dataset.date === d));
+    loadSlots();
+  }
+
+  datesEl.addEventListener('click', (e) => { const b = e.target.closest('.date-btn'); if (b && !b.disabled) pickDate(b.dataset.date); });
+  slotsEl.addEventListener('click', (e) => {
+    const b = e.target.closest('.slot-btn');
+    if (!b || b.disabled) return;
+    sel.start = Number(b.dataset.start);
+    slotsEl.querySelectorAll('.slot-btn').forEach((x) => x.classList.toggle('active', x === b));
+    renderSummary();
+  });
+  el.querySelectorAll('input[name=skill]').forEach((r) => r.addEventListener('change', () => {
+    sel.skillId = Number(r.value);
+    modeWrap.innerHTML = '';
+    sel.mode = null;
+    loadSlots();
+  }));
+  el.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => {
+    const radio = el.querySelector(`input[name=skill][value="${b.dataset.pick}"]`);
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change'));
+    $('#book', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+
+  btn.addEventListener('click', () => requireLogin(async (me) => {
+    if (me.id === m.id) return toast("You can't book yourself");
+    busy(btn, true, 'Sending request');
+    try {
+      const { booking } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value } });
+      const s = skill();
+      const modal = openModal(`<div class="success">
+        <span class="tick">${icon('check', 40)}</span>
+        <h2>Request sent</h2>
+        <p><b>${esc(s.title)}</b> with ${esc(m.name)}<br>${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })} at ${fmtMin(sel.start)}</p>
+        <p class="muted">${first} will confirm shortly. The time is held for you and we've emailed you a calendar invite.</p>
+        <div class="success-actions">
+          <button class="btn btn-primary" id="ok-cal">${icon('calendarPlus', 18)} Add to calendar</button>
+          <a class="btn" href="/bookings">${icon('calendar', 18)} My bookings</a>
+        </div></div>`, { sheet: true });
+      modal.el.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => modal.close()));
+      $('#ok-cal', modal.el).addEventListener('click', () => { modal.close(); addToCalendar(booking); });
+      $('#note', el).value = '';
+      busy(btn, false);
+      loadSlots();
+    } catch (err) {
+      busy(btn, false);
+      toast(err.message, 'bad');
+      if (err.status === 409) loadSlots();
+    }
+  }));
+
+  const pre = params.get('skill');
+  if (pre && m.skills.some((s) => s.id === Number(pre))) {
+    el.querySelector(`input[name=skill][value="${pre}"]`).checked = true;
+    sel.skillId = Number(pre);
+  }
+  const firstOpen = days.find((d) => workDays.has(dateObj(d).getDay()));
+  if (firstOpen) pickDate(firstOpen); else loadSlots();
+}

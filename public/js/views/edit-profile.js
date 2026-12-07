@@ -1,0 +1,314 @@
+import { api } from '../api.js';
+import { state, setMe } from '../state.js';
+import { $, esc, icon, avatar, money, fmtHour, WEEKDAYS, MODE_TEXT, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
+import { resendVerification } from './account.js';
+import { calendarPanel } from '../calendar-ui.js';
+
+/**
+ * Crop a picked image to a square (biased towards the top for portraits, where
+ * faces usually are), shrink it to at most 480px and re-encode as JPEG.
+ */
+async function squareJpeg(file, size = 480) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Please choose a JPG, PNG or WebP photo');
+  if (file.size > 20 * 1024 * 1024) throw new Error('That photo is over 20 MB. Please choose a smaller one.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => no(new Error("We couldn't read that photo. Please try another one."));
+      i.src = url;
+    });
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const s = Math.min(w, h);
+    const sx = (w - s) / 2;
+    const sy = h > w ? (h - s) * 0.25 : 0;
+    const out = Math.min(size, s);
+    const c = document.createElement('canvas');
+    c.width = c.height = out;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out, out);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, s, s, 0, 0, out, out);
+    return c.toDataURL('image/jpeg', 0.86);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function editProfile(el) {
+  if (!state.me) return needLogin(el, 'Log in to edit your profile');
+  const [{ member }, { skills }] = await Promise.all([api(`/members/${state.me.id}`), api('/me/skills')]);
+  const me = state.me;
+  let mySkills = skills;
+  let avail = member.availability.map((a) => ({ ...a }));
+  const { categories, cities } = state.meta;
+
+  el.innerHTML = `
+  ${pageBand('Your space', 'My <em>profile</em>', '', `<a class="btn" href="/member/${me.id}">${icon('eye', 18)} See my public profile</a>`)}
+
+  <div class="container">
+    <div class="edit-grid">
+      <form class="panel" id="profile-form">
+        <div class="panel-head"><h2>About you</h2></div>
+        <div class="photo-edit">
+          <span id="photo-preview">${avatar(me, 'photo')}</span>
+          <div>
+            <p class="label">Profile photo</p>
+            <p class="muted">A clear photo of your face gets more bookings. JPG, PNG or WebP. We crop it to a square.</p>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm btn-dark" id="photo-pick">${icon('camera', 16)} <span>${me.photo ? 'Change photo' : 'Upload photo'}</span></button>
+              <button type="button" class="btn btn-sm btn-danger" id="photo-remove" ${me.photo ? '' : 'hidden'}>${icon('trash', 16)} Remove</button>
+              <input type="file" id="photo-input" accept="image/jpeg,image/png,image/webp" hidden>
+            </div>
+          </div>
+        </div>
+        <label class="field"><span>Name</span><input name="name" value="${esc(me.name)}" maxlength="60" required></label>
+        <label class="field"><span>Tagline</span><input name="tagline" value="${esc(me.tagline)}" maxlength="120" placeholder="e.g. Certified yoga teacher · Gentle classes for all ages"></label>
+        <label class="field"><span>About you</span><textarea name="bio" maxlength="1500" placeholder="Your story, experience and what people can expect.">${esc(me.bio)}</textarea></label>
+        <div class="row">
+          <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities.map((c) => `<option ${c === me.city ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+          <label class="field"><span>Locality / area</span><input name="locality" value="${esc(me.locality)}" maxlength="60" placeholder="e.g. Koramangala"></label>
+        </div>
+        <label class="field"><span>Languages</span><input name="languages" value="${esc(me.languages)}" maxlength="100" placeholder="e.g. English, Hindi, Tamil"></label>
+        <p class="label">I'd like to try</p>
+        <div class="toggle-grid" style="margin-bottom:1.2rem">
+          ${categories.map((c) => `<label class="check"><input type="checkbox" name="interests" value="${c.id}" ${me.interests.includes(c.id) ? 'checked' : ''}> ${icon(c.id, 18)} ${esc(c.name)}</label>`).join('')}
+        </div>
+        <label class="check" style="margin-bottom:1.2rem"><input type="checkbox" name="is_provider" ${me.is_provider ? 'checked' : ''}> ${icon('trophy', 18)} I offer sessions and want to be booked</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Save profile</button>
+      </form>
+
+      <div style="display:grid;gap:1.5rem">
+        <div class="panel">
+          <div class="panel-head"><h2>My sessions</h2><button class="btn btn-sm btn-primary" id="add-skill">${icon('plus', 16)} Add</button></div>
+          <div id="skills"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Weekly hours</h2>${icon('clock', 22)}</div>
+          <p class="muted">When can people book you? Slots start on the hour inside these times.</p>
+          <div id="avail"></div>
+          <button class="btn btn-dark btn-block" id="save-avail" style="margin-top:1.2rem">Save hours</button>
+        </div>
+
+        <div class="panel" id="calendar"><div class="panel-head"><h2>Calendar</h2></div><p class="muted">Loading…</p></div>
+
+        <div class="panel">
+          <div class="panel-head"><h2>Account</h2>${icon('lock', 22)}</div>
+          <p style="margin:0 0 .3rem"><b>${esc(me.email)}</b></p>
+          <p style="margin:0 0 1.3rem">${me.email_verified
+            ? `<span class="verified yes">${icon('check', 15)} Email confirmed</span>`
+            : `<span class="verified no">${icon('x', 15)} Not confirmed yet</span> · <button type="button" class="link-btn" id="acct-resend">Resend link</button>`}</p>
+          <form id="pw-form" novalidate>
+            <p class="label">Change password</p>
+            <div class="form-error" hidden></div>
+            <label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>
+            <div class="row">
+              <label class="field"><span>New password</span><input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required></label>
+              <label class="field"><span>Type it again</span><input name="confirm" type="password" autocomplete="new-password" required></label>
+            </div>
+            <button class="btn btn-dark btn-block" type="submit">Change password</button>
+            <p class="muted small" style="margin:.8rem 0 0">This logs you out on your other devices. Forgot your current password? Log out and use “Forgot password?” to set a new one.</p>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  // ----- photo -----
+  const photoInput = $('#photo-input', el);
+  const pickBtn = $('#photo-pick', el);
+  const removeBtn = $('#photo-remove', el);
+  const showPhoto = (user) => {
+    $('#photo-preview', el).innerHTML = avatar(user, 'photo');
+    $('span', pickBtn).textContent = user.photo ? 'Change photo' : 'Upload photo';
+    removeBtn.hidden = !user.photo;
+  };
+  pickBtn.addEventListener('click', () => photoInput.click());
+  photoInput.addEventListener('change', async () => {
+    const file = photoInput.files[0];
+    photoInput.value = '';
+    if (!file) return;
+    busy(pickBtn, true, 'Uploading');
+    try {
+      const image = await squareJpeg(file);
+      const { user } = await api('/me/photo', { method: 'POST', body: { image } });
+      setMe(user, state.counts);
+      busy(pickBtn, false);
+      showPhoto(user);
+      toast('Photo updated', 'ok');
+    } catch (err) {
+      busy(pickBtn, false);
+      toast(err.message, 'bad');
+    }
+  });
+  removeBtn.addEventListener('click', async () => {
+    if (!(await confirmModal('Remove your photo?', 'Your initials will show instead.', { okText: 'Remove', danger: true }))) return;
+    try {
+      const { user } = await api('/me/photo', { method: 'DELETE' });
+      setMe(user, state.counts);
+      showPhoto(user);
+      toast('Photo removed');
+    } catch (err) { toast(err.message, 'bad'); }
+  });
+
+  // ----- calendar -----
+  const calBox = $('#calendar', el);
+  calendarPanel(calBox).catch(() => { calBox.querySelector('p').textContent = 'Could not load calendar settings.'; });
+  if (location.hash === '#calendar') setTimeout(() => calBox.scrollIntoView({ behavior: 'smooth', block: 'start' }), 250);
+
+  // ----- account -----
+  $('#acct-resend', el)?.addEventListener('click', (e) => resendVerification(e.currentTarget));
+  const pw = $('#pw-form', el);
+  pw.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('.form-error', pw);
+    const show = (msg) => { err.textContent = msg; err.hidden = false; };
+    err.hidden = true;
+    const { current, password, confirm } = Object.fromEntries(new FormData(pw));
+    if (!current) return show('Please enter your current password');
+    if (password.length < 8) return show('New password must be at least 8 characters');
+    if (password !== confirm) return show("The two new passwords don't match");
+    const btn = $('button[type=submit]', pw);
+    busy(btn, true, 'Saving');
+    try {
+      await api('/me/password', { method: 'POST', body: { current, password } });
+      pw.reset();
+      toast('Password changed', 'ok');
+    } catch (e2) { show(e2.message); }
+    busy(btn, false);
+  });
+
+  // ----- profile -----
+
+  $('#profile-form', el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const btn = $('button[type=submit]', form);
+    const fd = new FormData(form);
+    busy(btn, true, 'Saving');
+    try {
+      const { user } = await api('/me', {
+        method: 'PUT',
+        body: {
+          name: fd.get('name'), tagline: fd.get('tagline'), bio: fd.get('bio'), city: fd.get('city'),
+          locality: fd.get('locality'), languages: fd.get('languages'), interests: fd.getAll('interests'),
+          is_provider: fd.has('is_provider'),
+        },
+      });
+      setMe(user, state.counts);
+      toast('Profile saved', 'ok');
+    } catch (err) { toast(err.message, 'bad'); }
+    busy(btn, false);
+  });
+
+  // ----- skills -----
+  const renderSkills = () => {
+    $('#skills', el).innerHTML = mySkills.length ? mySkills.map((s) => `
+      <div class="my-skill">
+        <span class="session-ic c-${s.category}">${icon(s.category, 22)}</span>
+        <div><b>${esc(s.title)}</b><div class="muted small">${money(s.price)} · ${s.duration} min · ${MODE_TEXT[s.mode]}</div></div>
+        <button class="icon-btn" data-edit="${s.id}" aria-label="Edit ${esc(s.title)}">${icon('edit', 17)}</button>
+        <button class="icon-btn danger" data-del="${s.id}" aria-label="Remove ${esc(s.title)}">${icon('trash', 17)}</button>
+      </div>`).join('')
+      : `<div class="empty" style="padding:1.5rem 1rem">${icon('plus', 36)}<p class="muted" style="margin:0">Add your first session so people can book you.</p></div>`;
+    el.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => skillModal(mySkills.find((s) => s.id === Number(b.dataset.edit)))));
+    el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      const s = mySkills.find((x) => x.id === Number(b.dataset.del));
+      if (!(await confirmModal('Remove this session?', `"${s.title}" will no longer be bookable. Existing bookings stay as they are.`, { okText: 'Remove', danger: true }))) return;
+      try {
+        await api(`/me/skills/${s.id}`, { method: 'DELETE' });
+        mySkills = mySkills.filter((x) => x.id !== s.id);
+        renderSkills();
+        toast('Session removed');
+      } catch (err) { toast(err.message, 'bad'); }
+    }));
+  };
+
+  function skillModal(skill) {
+    const s = skill || { category: categories[0].id, title: '', description: '', price: 1000, duration: 60, mode: 'both' };
+    const m = openModal(`
+      <h2>${skill ? 'Edit session' : 'Add a session'}</h2>
+      <form id="skill-form">
+        <label class="field"><span>Discipline</span><select name="category">${categories.map((c) => `<option value="${c.id}" ${c.id === s.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Session title</span><input name="title" value="${esc(s.title)}" maxlength="80" placeholder="e.g. Beginner Strength Training" required></label>
+        <label class="field"><span>What happens in the session?</span><textarea name="description" maxlength="600" placeholder="Describe what people will get.">${esc(s.description)}</textarea></label>
+        <div class="row">
+          <label class="field"><span>Price (₹)</span><input name="price" type="number" min="0" max="100000" step="50" value="${s.price}" required></label>
+          <label class="field"><span>Length</span><select name="duration">${state.meta.durations.map((d) => `<option value="${d}" ${d === s.duration ? 'selected' : ''}>${d} minutes</option>`).join('')}</select></label>
+        </div>
+        <p class="label">Format</p>
+        <div class="toggle-grid" style="margin-bottom:1.2rem">
+          ${[['online', 'monitor'], ['in_person', 'pin'], ['both', 'globe']].map(([mo, ic]) => `<label class="check"><input type="radio" name="mode" value="${mo}" ${mo === s.mode ? 'checked' : ''}> ${icon(ic, 18)} ${MODE_TEXT[mo]}</label>`).join('')}
+        </div>
+        <button class="btn btn-primary btn-lg btn-block">${skill ? 'Save changes' : 'Add session'}</button>
+      </form>`, { wide: true });
+    $('#skill-form', m.el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      const btn = $('button', e.target);
+      busy(btn, true, 'Saving');
+      try {
+        const body = { ...fd, price: Number(fd.price), duration: Number(fd.duration) };
+        const r = skill
+          ? await api(`/me/skills/${skill.id}`, { method: 'PUT', body })
+          : await api('/me/skills', { method: 'POST', body });
+        mySkills = skill ? mySkills.map((x) => (x.id === skill.id ? r.skill : x)) : [...mySkills, r.skill];
+        if (!skill && !state.me.is_provider) {
+          state.me.is_provider = true;
+          $('[name=is_provider]', el).checked = true;
+        }
+        renderSkills();
+        m.close();
+        toast(skill ? 'Session updated' : 'Session added', 'ok');
+        if (!skill && !avail.length) toast('Next: set your weekly hours so people can book you');
+      } catch (err) { busy(btn, false); toast(err.message, 'bad'); }
+    });
+  }
+  $('#add-skill', el).addEventListener('click', () => skillModal(null));
+  renderSkills();
+
+  // ----- availability -----
+  const hourOpts = (sel, from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    .map((h) => `<option value="${h}" ${h === sel ? 'selected' : ''}>${fmtHour(h)}</option>`).join('');
+
+  function renderAvail() {
+    $('#avail', el).innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => {
+      const ranges = avail.map((a, i) => ({ ...a, i })).filter((a) => a.weekday === d);
+      return `<div class="day-row">
+        <b>${WEEKDAYS[d]}</b>
+        <div class="ranges">
+          ${ranges.map((r) => `<div class="range">
+            <select data-i="${r.i}" data-k="start_hour" aria-label="${WEEKDAYS[d]} start">${hourOpts(r.start_hour, 0, 23)}</select> to
+            <select data-i="${r.i}" data-k="end_hour" aria-label="${WEEKDAYS[d]} end">${hourOpts(r.end_hour, 1, 24)}</select>
+            <button type="button" class="icon-btn danger" data-rm="${r.i}" aria-label="Remove time range">${icon('x', 16)}</button>
+          </div>`).join('')}
+          <button type="button" class="link-btn" data-add="${d}">${icon('plus', 15)} ${ranges.length ? 'More hours' : 'Open this day'}</button>
+        </div>
+      </div>`;
+    }).join('');
+    el.querySelectorAll('#avail select').forEach((s) => s.addEventListener('change', () => { avail[Number(s.dataset.i)][s.dataset.k] = Number(s.value); }));
+    el.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => { avail.splice(Number(b.dataset.rm), 1); renderAvail(); }));
+    el.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => {
+      const d = Number(b.dataset.add);
+      const has = avail.filter((a) => a.weekday === d);
+      avail.push(has.length ? { weekday: d, start_hour: 17, end_hour: 20 } : { weekday: d, start_hour: 9, end_hour: 13 });
+      renderAvail();
+    }));
+  }
+  renderAvail();
+
+  $('#save-avail', el).addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    busy(btn, true, 'Saving');
+    try {
+      const r = await api('/me/availability', { method: 'PUT', body: { slots: avail } });
+      avail = r.availability.map((a) => ({ ...a }));
+      renderAvail();
+      toast('Hours saved', 'ok');
+    } catch (err) { toast(err.message, 'bad'); }
+    busy(btn, false);
+  });
+}

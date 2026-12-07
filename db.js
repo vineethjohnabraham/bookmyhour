@@ -1,0 +1,289 @@
+// Database layer with one async API for two engines:
+// - MySQL / MariaDB when DB_HOST is set (the live site, e.g. cPanel)
+// - SQLite (Node's built-in node:sqlite, file data/bookmyhour.db) otherwise, for local development
+//
+//   await one(sql, ...params)   -> first row or undefined
+//   await all(sql, ...params)   -> array of rows
+//   await run(sql, ...params)   -> { insertId, changes }
+//   await tx(async (q) => { await q.run(...) })   -> runs in a transaction
+//
+// Queries use `?` placeholders and SQL that works on both engines.
+// Times come back as ISO strings ("2026-12-07T10:30:00Z") and dates as "YYYY-MM-DD" on both.
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const dataDir = process.env.DATA_DIR || path.join(import.meta.dirname, 'data');
+export const uploadDir = path.join(dataDir, 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+
+export const dialect = process.env.DB_HOST ? 'mysql' : 'sqlite';
+
+let impl;
+
+// ---------------------------------------------------------------- MySQL
+async function mysqlImpl() {
+  const mysql = (await import('mysql2/promise')).default;
+  const ISO_Z = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.\d+)?Z$/;
+  // ISO timestamps from JS ("…T…Z") become MySQL DATETIME text in UTC.
+  const fix = (params) => params.map((p) => (typeof p === 'string' && ISO_Z.test(p) ? p.replace(ISO_Z, '$1 $2') : p));
+  const pool = mysql.createPool({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT) || 3306,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
+    charset: 'utf8mb4',
+    connectionLimit: Number(process.env.DB_POOL) || 8,
+    waitForConnections: true,
+    enableKeepAlive: true,
+    dateStrings: true,
+    typeCast(field, next) {
+      if (field.type === 'TIMESTAMP' || field.type === 'DATETIME') {
+        const v = field.string();
+        return v ? `${v.replace(' ', 'T').slice(0, 19)}Z` : v;
+      }
+      if (field.type === 'NEWDECIMAL' || field.type === 'DECIMAL') {
+        const v = field.string();
+        return v === null ? null : Number(v);
+      }
+      return next();
+    },
+  });
+  // Store and read every timestamp in UTC, whatever the server's own timezone is.
+  pool.on('connection', (conn) => { conn.query("SET time_zone = '+00:00'"); });
+
+  const make = (c) => ({
+    one: async (sql, ...p) => (await c.query(sql, fix(p)))[0][0],
+    all: async (sql, ...p) => (await c.query(sql, fix(p)))[0],
+    run: async (sql, ...p) => {
+      const [r] = await c.query(sql, fix(p));
+      return { insertId: r.insertId, changes: r.affectedRows };
+    },
+  });
+
+  return {
+    ...make(pool),
+    async tx(fn) {
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const out = await fn(make(conn));
+        await conn.commit();
+        return out;
+      } catch (e) {
+        await conn.rollback().catch(() => {});
+        throw e;
+      } finally {
+        conn.release();
+      }
+    },
+    async init() {
+      const schema = fs.readFileSync(path.join(import.meta.dirname, 'db', 'mysql-schema.sql'), 'utf8')
+        .replace(/--[^\n]*/g, '')
+        .split(/;\s*(?:\n|$)/).map((s) => s.trim()).filter(Boolean);
+      for (const stmt of schema) await pool.query(stmt);
+
+      // Upgrades for tables created from an earlier version of the schema
+      const cols = await pool.query(
+        'SELECT TABLE_NAME AS t, COLUMN_NAME AS c, DATA_TYPE AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()');
+      const has = new Map(cols[0].map((r) => [`${r.t}.${r.c}`, r.d]));
+      if (!has.has('sessions.user_id')) {
+        await pool.query('ALTER TABLE sessions ADD COLUMN user_id INT UNSIGNED NULL, ADD KEY idx_sessions_user (user_id)');
+      }
+      const widen = [['users', 'bio', 1500], ['skills', 'description', 600], ['bookings', 'note', 500], ['reviews', 'text', 600]];
+      for (const [t, c, n] of widen) {
+        if (has.get(`${t}.${c}`) === 'text') await pool.query(`ALTER TABLE ${t} MODIFY ${c} VARCHAR(${n}) NOT NULL DEFAULT ''`);
+      }
+    },
+    async reset() {
+      const tables = ['calendar_events', 'calendars', 'sessions', 'tokens', 'reviews', 'messages', 'bookings', 'availability', 'skills', 'users'];
+      const conn = await pool.getConnection();
+      try {
+        for (const t of tables) await conn.query(`DELETE FROM ${t}`);
+        for (const t of tables) await conn.query(`ALTER TABLE ${t} AUTO_INCREMENT = 1`).catch(() => {});
+      } finally { conn.release(); }
+    },
+    close: () => pool.end(),
+  };
+}
+
+// ---------------------------------------------------------------- SQLite
+async function sqliteImpl() {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path.join(dataDir, 'bookmyhour.db'));
+
+  const make = () => ({
+    one: async (sql, ...p) => db.prepare(sql).get(...p),
+    all: async (sql, ...p) => db.prepare(sql).all(...p),
+    run: async (sql, ...p) => {
+      const r = db.prepare(sql).run(...p);
+      return { insertId: Number(r.lastInsertRowid), changes: Number(r.changes) };
+    },
+  });
+  // SQLite calls run synchronously, so a transaction can't interleave with other requests
+  // as long as the callback only awaits these queries.
+  let txChain = Promise.resolve();
+
+  return {
+    ...make(),
+    tx(fn) {
+      const job = txChain.then(async () => {
+        db.exec('BEGIN');
+        try {
+          const out = await fn(make());
+          db.exec('COMMIT');
+          return out;
+        } catch (e) {
+          db.exec('ROLLBACK');
+          throw e;
+        }
+      });
+      txChain = job.catch(() => {});
+      return job;
+    },
+    async init() {
+      db.exec(SQLITE_SCHEMA);
+      const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+      const userCols = cols('users');
+      if (!userCols.includes('photo')) db.exec("ALTER TABLE users ADD COLUMN photo TEXT NOT NULL DEFAULT ''");
+      if (!userCols.includes('email_verified')) {
+        // Accounts created before verification existed are treated as verified.
+        db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0; UPDATE users SET email_verified = 1;');
+      }
+      if (!userCols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
+      if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
+      db.exec("UPDATE sessions SET user_id = json_extract(sess, '$.userId') WHERE user_id IS NULL");
+    },
+    async reset() {
+      db.exec(`
+        DELETE FROM calendar_events; DELETE FROM calendars;
+        DELETE FROM sessions; DELETE FROM tokens; -- user ids are reused after a reset, so old logins must go
+        DELETE FROM reviews; DELETE FROM messages; DELETE FROM bookings;
+        DELETE FROM availability; DELETE FROM skills; DELETE FROM users;
+        DELETE FROM sqlite_sequence;`);
+    },
+    close: async () => db.close(),
+  };
+}
+
+const SQLITE_SCHEMA = `
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    tagline       TEXT NOT NULL DEFAULT '',
+    bio           TEXT NOT NULL DEFAULT '',
+    city          TEXT NOT NULL DEFAULT '',
+    locality      TEXT NOT NULL DEFAULT '',
+    languages     TEXT NOT NULL DEFAULT '',
+    interests     TEXT NOT NULL DEFAULT '',
+    avatar_hue    INTEGER NOT NULL DEFAULT 280,
+    photo         TEXT NOT NULL DEFAULT '',
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    google_sub    TEXT,
+    is_provider   INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS skills (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category    TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price       INTEGER NOT NULL DEFAULT 0,
+    duration    INTEGER NOT NULL DEFAULT 60,
+    mode        TEXT NOT NULL DEFAULT 'both',
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS availability (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    weekday    INTEGER NOT NULL,
+    start_hour INTEGER NOT NULL,
+    end_hour   INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS bookings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill_id    INTEGER NOT NULL REFERENCES skills(id),
+    provider_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    date        TEXT NOT NULL,
+    start_min   INTEGER NOT NULL,
+    end_min     INTEGER NOT NULL,
+    mode        TEXT NOT NULL,
+    price       INTEGER NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'pending',
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS reviews (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id  INTEGER NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+    provider_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating      INTEGER NOT NULL,
+    text        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    to_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'text',
+    is_read    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS tokens (
+    hash       TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    expires    INTEGER NOT NULL,
+    used       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    sid     TEXT PRIMARY KEY,
+    sess    TEXT NOT NULL,
+    expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS calendars (
+    user_id        INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    feed_token     TEXT NOT NULL UNIQUE,
+    google_refresh TEXT,
+    google_email   TEXT,
+    block_busy     INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS calendar_events (
+    booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_id   TEXT NOT NULL,
+    PRIMARY KEY (booking_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_tokens_user     ON tokens(user_id, kind);
+  CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
+  CREATE INDEX IF NOT EXISTS idx_skills_user     ON skills(user_id);
+  CREATE INDEX IF NOT EXISTS idx_avail_user      ON availability(user_id, weekday);
+  CREATE INDEX IF NOT EXISTS idx_bookings_prov   ON bookings(provider_id, date);
+  CREATE INDEX IF NOT EXISTS idx_bookings_client ON bookings(client_id);
+  CREATE INDEX IF NOT EXISTS idx_reviews_prov    ON reviews(provider_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_pair   ON messages(from_id, to_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_to     ON messages(to_id, is_read);
+`;
+
+// ---------------------------------------------------------------- public API
+impl = dialect === 'mysql' ? await mysqlImpl() : await sqliteImpl();
+await impl.init();
+
+export const one = (sql, ...p) => impl.one(sql, ...p);
+export const all = (sql, ...p) => impl.all(sql, ...p);
+export const run = (sql, ...p) => impl.run(sql, ...p);
+export const tx = (fn) => impl.tx(fn);
+export const resetData = () => impl.reset();
+export const closeDb = () => impl.close();

@@ -1,0 +1,26 @@
+{
+  "name": "bookmyhour",
+  "version": "1.0.0",
+  "description": "bookmyhour — book an hour with personal trainers, tarot readers, sound healers and more",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node seed.js",
+    "mysql:setup": "node scripts/mysql-setup.js"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "compression": "^1.8.2",
+    "express": "^5.1.0",
+    "express-session": "^1.18.1",
+    "mysql2": "^3.26.0",
+    "nodemailer": "^7.0.13",
+    "socket.io": "^4.8.1"
+  }
+}

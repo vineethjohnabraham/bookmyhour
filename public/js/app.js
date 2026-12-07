@@ -1,0 +1,216 @@
+import { state, loadMe, loadMeta, refreshCounts } from './state.js';
+import { $, esc, avatar, icon, toast, loaderHTML, navigate, setMeta, enhancePasswords } from './ui.js';
+import { openAuth, logout } from './auth.js';
+import { home } from './views/home.js';
+import { explore } from './views/explore.js';
+import { profile } from './views/profile.js';
+import { messages } from './views/messages.js';
+import { bookings } from './views/bookings.js';
+import { editProfile } from './views/edit-profile.js';
+import { resetPassword, verifyEmail, resendVerification } from './views/account.js';
+import { privacy, terms } from './views/legal.js';
+
+// [pattern, view, page title, description] — titles help search engines and shared links.
+const routes = [
+  [/^\/?$/, home, '', 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.'],
+  [/^\/explore$/, explore, 'Explore members', 'Browse trainers, mentors, yoga teachers, tarot readers, sound healers and other practitioners by practice and city.'],
+  [/^\/member\/(\d+)$/, profile, 'Member profile'],
+  [/^\/messages(?:\/(\d+))?$/, messages, 'Messages'],
+  [/^\/bookings$/, bookings, 'My bookings'],
+  [/^\/profile$/, editProfile, 'My profile'],
+  [/^\/reset$/, resetPassword, 'Reset password'],
+  [/^\/verify$/, verifyEmail, 'Confirm email'],
+  [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information, including Google sign-in and Google Calendar data.'],
+  [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
+];
+
+// ---------- "please confirm your email" banner ----------
+function renderNotice() {
+  const box = $('#notice');
+  const me = state.me;
+  if (!me || me.email_verified || currentPath === '/verify') { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="container notice-inner">
+    <span>${icon('message', 18)} Please confirm your email. We sent a link to <b>${esc(me.email)}</b>.</span>
+    <span class="notice-actions">
+      <button class="link-btn" id="resend-verify">Resend link</button>
+      ${state.meta.devMail ? '<a class="link-btn" href="/dev/outbox" target="_blank" rel="noopener">Dev mailbox</a>' : ''}
+    </span></div>`;
+  $('#resend-verify').onclick = (e) => resendVerification(e.currentTarget);
+}
+
+let ctrl = null;
+let currentPath = '/';
+
+async function route() {
+  ctrl?.abort();
+  ctrl = new AbortController();
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  currentPath = path;
+  const params = new URLSearchParams(location.search);
+  const app = $('#app');
+  const el = document.createElement('div');
+  el.innerHTML = loaderHTML;
+  app.replaceChildren(el);
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  renderNav();
+  renderNotice();
+
+  const match = routes.map(([re, view, title, description]) => [path.match(re), view, title, description]).find(([m]) => m);
+  if (!match) {
+    setMeta({ title: 'Page not found' });
+    el.innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem">${icon('compass', 44)}
+      <h3>We couldn't find that page</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
+    return;
+  }
+  const [m, view, title, description] = match;
+  setMeta({ title, description: description || 'Book trainers, mentors, healers, readers and teachers on bookmyhour.in.' });
+  try {
+    await view(el, { match: m, params, signal: ctrl.signal });
+  } catch (err) {
+    console.error(err);
+    el.innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem">${icon('x', 44)}
+      <h3>${esc(err.message || 'Something went wrong')}</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
+  }
+}
+
+// ---------- navigation ----------
+function navItems() {
+  const items = [
+    ['/', 'home', 'Home', currentPath === '/' || currentPath === ''],
+    ['/explore', 'compass', 'Explore', currentPath === '/explore' || (currentPath.startsWith('/member') && currentPath !== `/member/${state.me?.id}`)],
+  ];
+  if (state.me) {
+    items.push(['/messages', 'message', 'Messages', currentPath.startsWith('/messages'), state.counts.unread]);
+    items.push(['/bookings', 'calendar', 'Bookings', currentPath === '/bookings', state.counts.pending]);
+    items.push(['/profile', 'user', 'Profile', currentPath === '/profile' || currentPath === `/member/${state.me.id}`]);
+  }
+  return items;
+}
+
+function renderNav() {
+  const items = navItems();
+  $('#mainnav').innerHTML = items
+    .map(([href, , label, active, badge]) =>
+      `<a href="${href}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}>${label}${badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('');
+  $('#tabbar').innerHTML = items
+    .map(([href, ic, label, active, badge]) =>
+      `<a href="${href}" class="${active ? 'active' : ''}">${icon(ic, 22)}${label}${badge ? `<span class="badge">${badge}</span>` : ''}</a>`).join('');
+
+  const root = document.documentElement;
+  const size = root.dataset.size || 'md';
+  const dark = root.dataset.theme === 'dark';
+  const tools = `
+    <button class="head-btn" id="theme-toggle" title="${dark ? 'Switch to white theme' : 'Switch to black theme'}" aria-label="${dark ? 'Switch to white theme' : 'Switch to black theme'}">${icon(dark ? 'sun' : 'moon', 18)}</button>
+    <button class="head-btn" id="size-toggle" title="Text size" aria-label="Text size: ${size === 'md' ? 'normal' : size === 'lg' ? 'large' : 'extra large'}">Aa${size === 'md' ? '' : size === 'lg' ? '+' : '++'}</button>`;
+  $('#topbar-actions').innerHTML = state.me
+    ? `${tools}
+      <div class="menu" id="user-menu">
+        <button class="head-btn user-chip" aria-haspopup="true" aria-expanded="false">${avatar(state.me, 'sm')}<span class="hide-sm">${esc(state.me.name.split(' ')[0])}</span>${icon('chevronDown', 16)}</button>
+        <div class="menu-pop">
+          <a href="/member/${state.me.id}">${icon('eye', 18)} View my public profile</a>
+          <a href="/profile">${icon('edit', 18)} Edit profile & skills</a>
+          <a href="/bookings">${icon('calendar', 18)} My bookings</a>
+          <a href="/messages">${icon('message', 18)} Messages</a>
+          <button data-logout>${icon('logout', 18)} Log out</button>
+        </div>
+      </div>`
+    : `${tools}<button class="head-btn hide-sm" data-auth="login">Log in</button>
+       <button class="head-btn solid" data-auth="signup">Join free</button>`;
+
+  $('#theme-toggle').onclick = () => {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    localStorage.setItem('bmh-theme', next);
+    renderNav();
+  };
+  $('#size-toggle').onclick = () => {
+    const order = ['md', 'lg', 'xl'];
+    const next = order[(order.indexOf(root.dataset.size || 'md') + 1) % 3];
+    root.dataset.size = next;
+    localStorage.setItem('bmh-size', next);
+    renderNav();
+    toast(next === 'md' ? 'Text size: normal' : next === 'lg' ? 'Text size: large' : 'Text size: extra large');
+  };
+  const menu = $('#user-menu');
+  if (menu) {
+    const btn = $('.user-chip', menu);
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const open = menu.classList.toggle('open');
+      btn.setAttribute('aria-expanded', open);
+    };
+    $('[data-logout]', menu).onclick = () => logout();
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const authBtn = e.target.closest('[data-auth]');
+  if (authBtn) { e.preventDefault(); openAuth(authBtn.dataset.auth, { onDone: () => route() }); }
+  if (!e.target.closest('#user-menu')) $('#user-menu')?.classList.remove('open');
+});
+
+// ---------- realtime ----------
+let socket = null;
+function syncSocket() {
+  if (!state.me) { socket?.disconnect(); socket = null; return; }
+  if (socket || typeof io === 'undefined') return;
+  socket = io({ withCredentials: true });
+  socket.on('message', (msg) => {
+    window.dispatchEvent(new CustomEvent('bmh:message', { detail: msg }));
+    const viewing = currentPath === `/messages/${msg.from_id}`;
+    if (msg.to_id === state.me?.id && !viewing) {
+      state.counts.unread++;
+      renderNav();
+      const t = toast(`${msg.from_name}: ${msg.body.split('\n')[0].slice(0, 70)}`);
+      t.addEventListener('click', () => { navigate(`/messages/${msg.from_id}`); });
+    }
+  });
+  socket.on('booking', (b) => {
+    window.dispatchEvent(new CustomEvent('bmh:booking', { detail: b }));
+    refreshCounts();
+  });
+}
+
+let lastUserId;
+window.addEventListener('bmh:me', () => {
+  const id = state.me?.id;
+  if (id !== lastUserId) { socket?.disconnect(); socket = null; lastUserId = id; }
+  syncSocket();
+  renderNav();
+  renderNotice();
+});
+window.addEventListener('bmh:counts', renderNav);
+// Eye button on every password box, wherever it appears (login box, reset page, profile)
+new MutationObserver(() => enhancePasswords()).observe(document.body, { childList: true, subtree: true });
+
+window.addEventListener('popstate', route);
+window.addEventListener('bmh:route', route);
+
+// Old #/ links (bookmarks, earlier emails) → clean address
+if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash.slice(1));
+
+// Handle clicks on in-site links without reloading the page
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest('a[href]');
+  if (!a || a.target || a.hasAttribute('download')) return;
+  const url = new URL(a.href, location.href);
+  if (url.origin !== location.origin || /^\/(api|auth|cal|dev|uploads|socket\.io)(\/|$)/.test(url.pathname)) return;
+  if (url.pathname === location.pathname && url.search === location.search && url.hash) return; // same-page anchor
+  e.preventDefault();
+  navigate(url.pathname + url.search + url.hash);
+});
+
+// ---------- boot ----------
+(async function boot() {
+  $('#year').textContent = new Date().getFullYear();
+  $('#app').innerHTML = loaderHTML;
+  try {
+    await Promise.all([loadMeta(), loadMe()]);
+  } catch {
+    $('#app').innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem"><h3>Can't reach bookmyhour.in right now</h3><p>Please check your connection and refresh.</p></div></div>`;
+    return;
+  }
+  route();
+})();

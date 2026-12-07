@@ -1,0 +1,140 @@
+import { api } from '../api.js';
+import { addToCalendar } from '../calendar-ui.js';
+import { state, refreshCounts } from '../state.js';
+import { $, esc, icon, cat, money, fmtMin, dateObj, modeLabel, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
+
+export async function bookings(el, { params, signal }) {
+  if (!state.me) return needLogin(el, 'Log in to see your bookings');
+  let tab = params.get('tab') || null;
+
+  async function render() {
+    const data = await api('/bookings');
+    if (signal.aborted) return;
+    const isProvider = data.asProvider.length > 0 || state.me.is_provider;
+    if (!tab) tab = data.asProvider.some((b) => b.status === 'pending' && !b.past) ? 'requests' : 'mine';
+    if (!isProvider) tab = 'mine';
+    const list = tab === 'requests' ? data.asProvider : data.asClient;
+    const pendingCount = data.asProvider.filter((b) => b.status === 'pending' && !b.past).length;
+
+    const upcoming = list.filter((b) => !b.past && ['pending', 'confirmed'].includes(b.status));
+    const past = list.filter((b) => b.past || !['pending', 'confirmed'].includes(b.status)).reverse();
+
+    el.innerHTML = `
+    ${pageBand('Your schedule', 'My <em>bookings</em>')}
+    <div class="container">
+      ${isProvider ? `<div class="seg" role="group" aria-label="Which bookings" style="margin-top:2rem">
+        <button class="${tab === 'mine' ? 'active' : ''}" data-tab="mine">${icon('calendar', 16)} I booked</button>
+        <button class="${tab === 'requests' ? 'active' : ''}" data-tab="requests">${icon('trophy', 16)} Booked with me ${pendingCount ? `<span class="badge">${pendingCount}</span>` : ''}</button>
+      </div>` : ''}
+
+      <div class="fx-group">
+        <h2>Upcoming <small>${upcoming.length}</small></h2>
+        ${upcoming.length ? upcoming.map((b) => fixture(b, tab)).join('') : `<div class="empty">${icon('inbox', 44)}
+          <h3>${tab === 'requests' ? 'No upcoming bookings' : 'Nothing booked yet'}</h3>
+          <p class="muted">${tab === 'requests' ? 'Share your profile so people can find you.' : 'Find a pro and book your first hour.'}</p>
+          <a class="btn btn-primary" href="${tab === 'requests' ? `/member/${state.me.id}` : '/explore'}">${tab === 'requests' ? 'View my profile' : 'Explore members'}</a></div>`}
+      </div>
+      ${past.length ? `<div class="fx-group past"><h2>Past & closed <small>${past.length}</small></h2>${past.map((b) => fixture(b, tab)).join('')}</div>` : ''}
+    </div>`;
+
+    el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+      tab = b.dataset.tab;
+      history.replaceState(null, '', `/bookings?tab=${tab}`);
+      render();
+    }));
+
+    el.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
+      const status = b.dataset.status;
+      if (status !== 'confirmed') {
+        const ok = await confirmModal(status === 'declined' ? 'Decline this request?' : 'Cancel this booking?',
+          "We'll let the other person know in your chat.", { okText: status === 'declined' ? 'Yes, decline' : 'Yes, cancel', danger: true });
+        if (!ok) return;
+      }
+      busy(b, true, '');
+      try {
+        await api(`/bookings/${b.dataset.id}/status`, { method: 'POST', body: { status } });
+        toast(status === 'confirmed' ? 'Booking confirmed' : status === 'declined' ? 'Request declined' : 'Booking cancelled', 'ok');
+        refreshCounts();
+        render();
+      } catch (err) { busy(b, false); toast(err.message, 'bad'); }
+    }));
+
+    const byId = new Map([...data.asClient, ...data.asProvider].map((b) => [b.id, b]));
+    el.querySelectorAll('[data-cal]').forEach((b) => b.addEventListener('click', () => addToCalendar(byId.get(Number(b.dataset.cal)))));
+    el.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', () => reviewModal(Number(b.dataset.review), b.dataset.name, render)));
+  }
+
+  window.addEventListener('bmh:booking', () => render(), { signal });
+  await render();
+}
+
+function fixture(b, tab) {
+  const other = tab === 'requests'
+    ? { id: b.client_id, name: b.client_name }
+    : { id: b.provider_id, name: b.provider_name };
+  const d = dateObj(b.date);
+  const [h, ap] = fmtMin(b.start_min).split(' ');
+  const [cls, label] = b.status === 'confirmed' && b.past ? ['done', 'Completed'] :
+    b.status === 'pending' && b.past ? ['cancelled', 'Expired'] :
+    [b.status, { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' }[b.status]];
+
+  const actions = [];
+  if (!b.past) {
+    if (tab === 'requests' && b.status === 'pending') {
+      actions.push(`<button class="btn btn-sm btn-primary" data-status="confirmed" data-id="${b.id}">${icon('check', 16)} Accept</button>`);
+      actions.push(`<button class="btn btn-sm btn-danger" data-status="declined" data-id="${b.id}">Decline</button>`);
+    } else if (['pending', 'confirmed'].includes(b.status)) {
+      actions.push(`<button class="btn btn-sm btn-danger" data-status="cancelled" data-id="${b.id}">Cancel</button>`);
+    }
+  }
+  if (tab === 'mine' && b.past && b.status === 'confirmed') {
+    actions.push(b.my_rating
+      ? `<span class="rating">${icon('starFill', 15)} You rated ${b.my_rating}</span>`
+      : `<button class="btn btn-sm btn-primary" data-review="${b.id}" data-name="${esc(other.name)}">${icon('star', 16)} Review</button>`);
+  }
+  if (!b.past && ['pending', 'confirmed'].includes(b.status)) {
+    actions.push(`<button class="btn btn-sm" data-cal="${b.id}">${icon('calendarPlus', 16)} Add to calendar</button>`);
+  }
+  if (b.status === 'confirmed') actions.push(`<a class="btn btn-sm" href="/messages/${other.id}">${icon('message', 16)} Chat</a>`);
+
+  return `<div class="fixture">
+    <div class="fx-date"><small>${d.toLocaleDateString('en-IN', { weekday: 'short' })}</small><b>${String(d.getDate()).padStart(2, '0')}</b><small>${d.toLocaleDateString('en-IN', { month: 'short' })}</small></div>
+    <div class="fx-time"><b>${h}</b><small>${ap}</small></div>
+    <div class="fx-main">
+      <span class="status ${cls}">${label}</span>
+      <h3>${esc(b.skill_title)}</h3>
+      <div class="fx-meta">
+        <span>${icon(tab === 'requests' ? 'user' : b.category, 15)} ${tab === 'requests' ? 'Client' : esc(cat(b.category).name)}: <a href="/member/${other.id}">${esc(other.name)}</a></span>
+        <span>${icon('clock', 15)} ${fmtMin(b.start_min)} – ${fmtMin(b.end_min)}</span>
+        <span>${modeLabel(b.mode)}</span>
+        <span>${icon('wallet', 15)} ${money(b.price)}</span>
+      </div>
+      ${b.note ? `<p class="note">“${esc(b.note)}”</p>` : ''}
+    </div>
+    <div class="fx-actions">${actions.join('')}</div>
+  </div>`;
+}
+
+function reviewModal(bookingId, name, after) {
+  let rating = 0;
+  const m = openModal(`<h2>Rate your session with ${esc(name)}</h2>
+    <div class="star-input" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} stars">${icon('starFill', 38)}</button>`).join('')}</div>
+    <label class="field"><span>Your review <small>(optional)</small></span><textarea id="rv-text" maxlength="600" placeholder="What was it like?"></textarea></label>
+    <button class="btn btn-primary btn-lg btn-block" id="rv-send" disabled>Post review</button>`);
+  const btns = m.el.querySelectorAll('[data-n]');
+  btns.forEach((b) => b.addEventListener('click', () => {
+    rating = Number(b.dataset.n);
+    btns.forEach((x) => x.classList.toggle('on', Number(x.dataset.n) <= rating));
+    $('#rv-send', m.el).disabled = false;
+  }));
+  const send = $('#rv-send', m.el);
+  send.addEventListener('click', async () => {
+    busy(send, true);
+    try {
+      await api(`/bookings/${bookingId}/review`, { method: 'POST', body: { rating, text: $('#rv-text', m.el).value } });
+      m.close();
+      toast('Thanks for your review', 'ok');
+      after();
+    } catch (err) { busy(send, false); toast(err.message, 'bad'); }
+  });
+}

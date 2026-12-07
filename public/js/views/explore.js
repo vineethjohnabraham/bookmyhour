@@ -1,0 +1,80 @@
+import { api } from '../api.js';
+import { state } from '../state.js';
+import { $, esc, icon, memberCard, loaderHTML, pageBand } from '../ui.js';
+
+export async function explore(el, { params, signal }) {
+  const { categories, cities } = state.meta;
+  const f = {
+    q: params.get('q') || '',
+    category: params.get('category') || '',
+    city: params.get('city') || '',
+    mode: params.get('mode') || '',
+    type: params.get('type') || 'all',
+  };
+
+  el.innerHTML = `
+  ${pageBand('Our community', 'Meet the <em>members</em>', 'Practitioners offering sessions, and people looking to learn, across India and online.')}
+  <div class="container">
+    <div class="cat-tabs" role="group" aria-label="Discipline">
+      <button class="cat-tab" data-cat="">${icon('users', 18)} All</button>
+      ${categories.map((c) => `<button class="cat-tab" data-cat="${c.id}">${icon(c.id, 18)} ${esc(c.name)}</button>`).join('')}
+    </div>
+    <div class="filter-row">
+      <div class="search">${icon('search', 18)}<input class="input" id="f-q" type="search" placeholder="Search name, session or locality" value="${esc(f.q)}" aria-label="Search"></div>
+      <select class="input" id="f-city" aria-label="City"><option value="">All cities</option>${cities.map((c) => `<option ${c === f.city ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select class="input" id="f-mode" aria-label="Session format">
+        <option value="">Online or in person</option>
+        <option value="online" ${f.mode === 'online' ? 'selected' : ''}>Online</option>
+        <option value="in_person" ${f.mode === 'in_person' ? 'selected' : ''}>In person</option>
+      </select>
+    </div>
+    <div class="result-bar">
+      <p class="result-count" id="count" aria-live="polite"></p>
+      <div class="seg" role="group" aria-label="Show">
+        <button data-type="all">Everyone</button>
+        <button data-type="providers">Practitioners</button>
+        <button data-type="learners">Learners</button>
+      </div>
+    </div>
+    <div id="results">${loaderHTML}</div>
+  </div>`;
+
+  const results = $('#results', el);
+  let seq = 0;
+
+  const syncUI = () => {
+    el.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('active', b.dataset.cat === f.category));
+    el.querySelectorAll('[data-type]').forEach((b) => b.classList.toggle('active', b.dataset.type === f.type));
+  };
+
+  async function load() {
+    syncUI();
+    const p = new URLSearchParams(Object.entries(f).filter(([k, v]) => v && !(k === 'type' && v === 'all')));
+    history.replaceState(null, '', `/explore${p.size ? `?${p}` : ''}`);
+    const my = ++seq;
+    const { members } = await api(`/members?${p}`);
+    if (my !== seq || signal.aborted) return;
+    $('#count', el).innerHTML = `<b>${members.length}</b> ${members.length === 1 ? 'member' : 'members'}`;
+    results.innerHTML = members.length
+      ? `<div class="pgrid">${members.map(memberCard).join('')}</div>`
+      : `<div class="empty">${icon('search', 44)}<h3>No one matches yet</h3>
+         <p class="muted">Try a different city or discipline, or clear your filters.</p>
+         <button class="btn" id="clear">Clear filters</button></div>`;
+    $('#clear', results)?.addEventListener('click', () => {
+      Object.assign(f, { q: '', category: '', city: '', mode: '', type: 'all' });
+      $('#f-q', el).value = ''; $('#f-city', el).value = ''; $('#f-mode', el).value = '';
+      load();
+    });
+  }
+
+  el.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { f.category = b.dataset.cat; load(); }));
+  el.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { f.type = b.dataset.type; load(); }));
+  $('#f-city', el).addEventListener('change', (e) => { f.city = e.target.value; load(); });
+  $('#f-mode', el).addEventListener('change', (e) => { f.mode = e.target.value; load(); });
+  let t;
+  $('#f-q', el).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); load(); }, 250); });
+
+  await load();
+  const active = el.querySelector('.cat-tab.active');
+  if (active) active.parentElement.scrollLeft = active.offsetLeft - 40;
+}

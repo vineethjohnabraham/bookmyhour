@@ -1,0 +1,985 @@
+// bookmyhour.in — Node.js server (Express + Socket.IO + MySQL or SQLite)
+import "./env.js";
+
+import express from 'express';
+import compression from 'compression';
+import session from 'express-session';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import bcrypt from 'bcryptjs';
+import { Server } from 'socket.io';
+
+import fs from 'node:fs';
+import { one, all, run, tx, uploadDir, dialect } from "./db.js";
+import { CATEGORIES, CATEGORY_IDS, CITIES, MODES, DURATIONS } from './constants.js';
+import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast } from './time.js';
+import { seedIfEmpty, demoEnabled } from './seed.js';
+import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
+import { DbStore, sessionSecret } from './session-store.js';
+import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress } from './mailer.js';
+import {
+  buildIcs, bookingForCal, feedBookings, calLinks, calendarRow, resetFeedToken, userByFeedToken, bookingInvite,
+} from './calendar.js';
+
+const PORT = Number(process.env.PORT) || 3000;
+// Public address used in emailed links. Never derived from the request's Host
+// header, which an attacker could spoof to point reset links at their own site.
+const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
+if (process.env.NODE_ENV === 'production' && !process.env.APP_URL) console.warn('⚠️  Set APP_URL (e.g. https://bookmyhour.in) so emailed links work.');
+const DEV_MAIL = process.env.NODE_ENV !== 'production' && !smtpEnabled;
+const BOOKING_WINDOW_DAYS = 60;
+const MIN_NOTICE_MIN = 60;
+
+if (await seedIfEmpty()) console.log('🌱 Empty database: added sample members.');
+
+const app = express();
+app.disable('x-powered-by');
+const server = http.createServer(app);
+const io = new Server(server);
+
+const SECRET = sessionSecret();
+const sessionMw = session({
+  name: 'bmh.sid',
+  secret: SECRET,
+  store: new DbStore({ ttl: 30 * 864e5 }),
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 30 * 864e5 },
+});
+if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
+const PHOTO_PATH = '/api/me/photo';
+app.use(compression()); // gzip pages, scripts, styles and API replies
+// Tiny endpoint for a keep-awake ping (cPanel cron) and uptime checks
+app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
+const jsonSmall = express.json({ limit: '64kb' });
+app.use((req, res, next) => (req.path === PHOTO_PATH ? next() : jsonSmall(req, res, next)));
+app.use(sessionMw);
+app.use(express.static(path.join(import.meta.dirname, 'public'), { index: false }));
+app.use('/uploads', express.static(uploadDir, {
+  maxAge: '30d',
+  immutable: true,
+  setHeaders: (res) => res.set('X-Content-Type-Options', 'nosniff'),
+}));
+
+// ---------- helpers ----------
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const fail = (status, message) => { throw new HttpError(status, message); };
+
+function text(v, max, { required = false, label = 'Field' } = {}) {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (required && !s) fail(400, `${label} is required`);
+  if (s.length > max) fail(400, `${label} is too long (max ${max} characters)`);
+  return s;
+}
+function int(v, min, max, label) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) fail(400, `${label} must be between ${min} and ${max}`);
+  return n;
+}
+const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1) fail(404, 'Not found'); return n; };
+
+async function auth(req, res, next) {
+  const id = req.session.userId;
+  if (!id || !await one('SELECT id FROM users WHERE id = ?', id)) {
+    return res.status(401).json({ error: 'Please log in first' });
+  }
+  req.uid = id;
+  next();
+}
+
+const login = (req, id) => new Promise((ok, no) => {
+  req.session.regenerate((e) => {
+    if (e) return no(e);
+    req.session.userId = Number(id);
+    req.session.save((e2) => (e2 ? no(e2) : ok()));
+  });
+});
+
+const USER_COLS = 'id, name, tagline, bio, city, locality, languages, interests, avatar_hue, photo, is_provider, created_at';
+const shapeUser = (u) => u && ({
+  ...u,
+  is_provider: !!u.is_provider,
+  interests: u.interests ? u.interests.split(',').filter(Boolean) : [],
+});
+const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM users WHERE id = ?`, id));
+const getMe = async (id) => {
+  const u = await getUser(id);
+  if (u) {
+    const p = await one('SELECT email, email_verified FROM users WHERE id = ?', id);
+    u.email = p.email;
+    u.email_verified = !!p.email_verified;
+  }
+  return u;
+};
+
+// ---------- email tokens, rate limits, password rules ----------
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const RESET_TTL = 60 * 60 * 1000;          // 1 hour
+const VERIFY_TTL = 3 * 24 * 60 * 60 * 1000; // 3 days
+
+async function createToken(userId, kind, ttl) {
+  await run('DELETE FROM tokens WHERE user_id = ? AND kind = ?', userId, kind); // only the newest link works
+  const raw = crypto.randomBytes(32).toString('base64url');
+  await run('INSERT INTO tokens (hash, user_id, kind, expires) VALUES (?, ?, ?, ?)', sha256(raw), userId, kind, Date.now() + ttl);
+  return raw;
+}
+
+async function findToken(raw, kind) {
+  if (typeof raw !== 'string' || raw.length < 20 || raw.length > 100) return null;
+  const t = await one('SELECT * FROM tokens WHERE hash = ? AND kind = ?', sha256(raw), kind);
+  return t && !t.used && t.expires > Date.now() ? t : null;
+}
+
+// Tiny in-memory limiter: at most `max` hits per key within `windowMs`.
+const hits = new Map();
+function limited(key, max, windowMs) {
+  const now = Date.now();
+  const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  list.push(now);
+  hits.set(key, list);
+  return list.length > max;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (v.every((t) => now - t > 3600e3)) hits.delete(k); }, 600e3).unref();
+
+function newPassword(p) {
+  const password = typeof p === 'string' ? p : '';
+  if (password.length < 8) fail(400, 'Password must be at least 8 characters');
+  if (password.length > 200) fail(400, 'Password is too long');
+  return password;
+}
+
+/** Log a user out everywhere, optionally keeping one session (the current one). */
+async function endSessions(userId, keepSid = null) {
+  if (keepSid) await run('DELETE FROM sessions WHERE user_id = ? AND sid <> ?', userId, keepSid);
+  else await run('DELETE FROM sessions WHERE user_id = ?', userId);
+  if (!keepSid) io.in(`u${userId}`).disconnectSockets(true);
+}
+
+async function sendVerifyEmail(user) {
+  const token = await createToken(user.id, 'verify', VERIFY_TTL);
+  const url = `${APP_URL}/verify?token=${token}`;
+  await sendMail({
+    to: user.email,
+    subject: 'Confirm your email for bookmyhour.in',
+    ...layout({
+      heading: `Welcome, ${user.name.split(' ')[0]}`,
+      intro: 'Please confirm your email address so members know you are real and you can recover your account.',
+      button: 'Confirm my email', url,
+      outro: "This link works for 3 days. If you didn't create an account, you can ignore this email.",
+    }),
+  });
+}
+
+async function sendResetEmail(user) {
+  const token = await createToken(user.id, 'reset', RESET_TTL);
+  const url = `${APP_URL}/reset?token=${token}`;
+  await sendMail({
+    to: user.email,
+    subject: 'Reset your bookmyhour.in password',
+    ...layout({
+      heading: 'Reset your password',
+      intro: `Hi ${user.name.split(' ')[0]}, we received a request to reset your password. Click below to choose a new one.`,
+      button: 'Choose a new password', url,
+      outro: "This link expires in 1 hour and can be used once. If you didn't ask for this, ignore this email and your password stays the same.",
+    }),
+  });
+}
+
+const mailError = (e) => console.error('Email failed to send:', e.message);
+
+// Site owner alert for every new member. Set ADMIN_EMAIL (one or more addresses, comma-separated).
+const ADMIN_EMAILS = String(process.env.ADMIN_EMAIL || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+function notifyNewMember(u) {
+  if (!ADMIN_EMAILS.length) return;
+  (async () => {
+    const total = (await one('SELECT COUNT(*) AS n FROM users')).n;
+    const when = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const details = [
+      `Name: ${u.name}`,
+      `Email: ${u.email}`,
+      `City: ${[u.locality, u.city].filter(Boolean).join(', ') || 'not given'}`,
+      `Joined as: ${u.isProvider ? 'Practitioner (wants to be booked)' : 'Member (here to book / learn)'}`,
+      `Signed up with: ${u.method}`,
+      `When: ${when}`,
+      `Members now: ${total}`,
+    ];
+    await sendMail({
+      to: ADMIN_EMAILS.join(', '),
+      subject: `New member on bookmyhour: ${u.name}`,
+      ...layout({
+        heading: `${u.name} just joined`,
+        intro: details.join('\n'),
+        button: 'View their profile',
+        url: `${APP_URL}/member/${u.id}`,
+        outro: 'You get this email because your address is set as ADMIN_EMAIL for the site.',
+      }),
+    });
+  })().catch(mailError);
+}
+
+async function counts(uid) {
+  return {
+    unread: (await one('SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND is_read = 0', uid)).n,
+    pending: (await one("SELECT COUNT(*) AS n FROM bookings WHERE provider_id = ? AND status = 'pending'", uid)).n,
+  };
+}
+
+async function shapeMessage(m) {
+  const from = await one('SELECT name, avatar_hue FROM users WHERE id = ?', m.from_id);
+  return { ...m, from_name: from?.name, from_hue: from?.avatar_hue };
+}
+
+async function sendMessage(fromId, toId, body, kind = 'text') {
+  const r = await run('INSERT INTO messages (from_id, to_id, body, kind) VALUES (?, ?, ?, ?)', fromId, toId, body, kind);
+  const msg = await shapeMessage(await one('SELECT * FROM messages WHERE id = ?', r.insertId));
+  io.to(`u${fromId}`).to(`u${toId}`).emit('message', msg);
+  return msg;
+}
+
+// ---------- meta ----------
+app.get('/api/meta', async (req, res) => {
+  res.json({
+    categories: CATEGORIES, cities: CITIES, modes: MODES, durations: DURATIONS,
+    today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
+    demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
+    stats: {
+      members: (await one('SELECT COUNT(*) AS n FROM users')).n,
+      providers: (await one('SELECT COUNT(DISTINCT user_id) AS n FROM skills WHERE active = 1')).n,
+      skills: (await one('SELECT COUNT(*) AS n FROM skills WHERE active = 1')).n,
+      cities: (await one("SELECT COUNT(DISTINCT city) AS n FROM users WHERE city <> ''")).n,
+    },
+  });
+});
+
+// ---------- auth ----------
+app.post('/api/auth/signup', async (req, res) => {
+  const b = req.body || {};
+  const name = text(b.name, 60, { required: true, label: 'Name' });
+  const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Please enter a valid email address');
+  const password = newPassword(b.password);
+  const city = text(b.city, 40, { label: 'City' });
+  const locality = text(b.locality, 60, { label: 'Locality' });
+  if (await one('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'An account with this email already exists. Try logging in.');
+
+  const hash = await bcrypt.hash(password, 10);
+  const r = await run(
+    'INSERT INTO users (name, email, password_hash, city, locality, is_provider, avatar_hue) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    name, email, hash, city, locality, b.is_provider ? 1 : 0, crypto.randomInt(0, 360),
+  );
+  const id = r.insertId;
+  await login(req, id);
+  sendVerifyEmail({ id, name, email }).catch(mailError);
+  notifyNewMember({ id, name, email, city, locality, isProvider: !!b.is_provider, method: 'Email and password' });
+  res.status(201).json({ user: await getMe(id), counts: { unread: 0, pending: 0 } });
+});
+
+// Always answers the same way, so it can't be used to discover who has an account.
+app.post('/api/auth/forgot', async (req, res) => {
+  const email = text(req.body?.email, 120, { required: true, label: 'Email' }).toLowerCase();
+  const ipLimited = limited(`forgot-ip:${req.ip}`, 10, 15 * 60e3);
+  const emailLimited = limited(`forgot:${email}`, 3, 15 * 60e3);
+  if (ipLimited) fail(429, 'Too many requests. Please wait a few minutes and try again.');
+  const u = await one('SELECT id, name, email FROM users WHERE email = ?', email);
+  if (u && !emailLimited) sendResetEmail(u).catch(mailError);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/reset/check', async (req, res) => {
+  res.json({ valid: !!await findToken(req.body?.token, 'reset') });
+});
+
+app.post('/api/auth/reset', async (req, res) => {
+  if (limited(`reset-ip:${req.ip}`, 20, 15 * 60e3)) fail(429, 'Too many attempts. Please wait a few minutes.');
+  const t = await findToken(req.body?.token, 'reset');
+  if (!t) fail(400, 'This reset link is invalid or has expired. Please request a new one.');
+  const password = newPassword(req.body?.password);
+  const hash = await bcrypt.hash(password, 10);
+  if (!await findToken(req.body?.token, 'reset')) fail(400, 'This reset link has already been used.'); // used while hashing
+  await tx(async ({ run }) => {
+    await run('UPDATE tokens SET used = 1 WHERE hash = ?', t.hash);
+    // Following the emailed link also proves they own the address.
+    await run('UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?', hash, t.user_id);
+  });
+  await endSessions(t.user_id);
+  await login(req, t.user_id);
+  res.json({ user: await getMe(t.user_id), counts: await counts(t.user_id) });
+});
+
+app.post('/api/auth/verify', async (req, res) => {
+  const t = await findToken(req.body?.token, 'verify');
+  if (!t) {
+    const signedIn = req.session.userId && await getMe(req.session.userId);
+    if (signedIn?.email_verified) return res.json({ ok: true, already: true, user: signedIn });
+    fail(400, 'This confirmation link is invalid or has expired.');
+  }
+  await tx(async ({ run }) => {
+    await run('UPDATE tokens SET used = 1 WHERE hash = ?', t.hash);
+    await run('UPDATE users SET email_verified = 1 WHERE id = ?', t.user_id);
+  });
+  res.json({ ok: true, user: req.session.userId === t.user_id ? await getMe(t.user_id) : null });
+});
+
+app.post('/api/auth/verify/resend', auth, async (req, res) => {
+  const u = await getMe(req.uid);
+  if (u.email_verified) return res.json({ ok: true, already: true });
+  if (limited(`verify:${req.uid}`, 3, 15 * 60e3)) fail(429, 'We just sent one. Please check your inbox (and spam) or try again in a few minutes.');
+  sendVerifyEmail(u).catch(mailError);
+  res.json({ ok: true });
+});
+
+app.post('/api/me/password', auth, async (req, res) => {
+  if (limited(`pw:${req.uid}`, 10, 15 * 60e3)) fail(429, 'Too many attempts. Please wait a few minutes.');
+  const current = typeof req.body?.current === 'string' ? req.body.current : '';
+  const row = await one('SELECT password_hash FROM users WHERE id = ?', req.uid);
+  if (!(await bcrypt.compare(current, row.password_hash))) fail(400, 'Your current password is incorrect');
+  const password = newPassword(req.body?.password);
+  if (password === current) fail(400, 'Your new password must be different');
+  await run('UPDATE users SET password_hash = ? WHERE id = ?', await bcrypt.hash(password, 10), req.uid);
+  await endSessions(req.uid, req.sessionID); // sign out other devices
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const b = req.body || {};
+  const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
+  const password = typeof b.password === 'string' ? b.password : '';
+  const u = await one('SELECT id, password_hash FROM users WHERE email = ?', email);
+  if (!u || !(await bcrypt.compare(password, u.password_hash))) fail(401, 'Email or password is incorrect');
+  await login(req, u.id);
+  res.json({ user: await getMe(u.id), counts: await counts(u.id) });
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  req.session.destroy(() => {
+    res.clearCookie('bmh.sid');
+    res.json({ ok: true });
+  });
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  const id = req.session.userId;
+  const user = id ? await getMe(id) : null;
+  res.json({ user, counts: user ? await counts(id) : { unread: 0, pending: 0 } });
+});
+
+// ---------- members ----------
+const RATING_COLS = `
+  (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE provider_id = users.id) AS rating,
+  (SELECT COUNT(*) FROM reviews WHERE provider_id = users.id) AS review_count`;
+
+app.get('/api/members', async (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase().slice(0, 80);
+  const category = String(req.query.category || '');
+  const city = String(req.query.city || '').toLowerCase();
+  const mode = String(req.query.mode || '');
+  const type = String(req.query.type || 'all');
+
+  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users ORDER BY created_at DESC`)).map(shapeUser);
+  const skillsByUser = new Map();
+  for (const s of await all('SELECT id, user_id, category, title, price, duration, mode FROM skills WHERE active = 1 ORDER BY price')) {
+    if (!skillsByUser.has(s.user_id)) skillsByUser.set(s.user_id, []);
+    skillsByUser.get(s.user_id).push(s);
+  }
+  const catName = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name.toLowerCase()]));
+
+  let list = users.map(({ bio, ...u }) => ({ ...u, skills: skillsByUser.get(u.id) || [] }));
+
+  if (type === 'providers') list = list.filter((u) => u.skills.length);
+  if (type === 'learners') list = list.filter((u) => !u.skills.length);
+  if (category) list = list.filter((u) => u.skills.some((s) => s.category === category) || u.interests.includes(category));
+  if (city) list = list.filter((u) => u.city.toLowerCase() === city);
+  if (mode === 'online' || mode === 'in_person') {
+    list = list.filter((u) => u.skills.some((s) => s.mode === mode || s.mode === 'both'));
+  }
+  if (q) {
+    list = list.filter((u) => [
+      u.name, u.tagline, u.city, u.locality, u.languages,
+      ...u.skills.flatMap((s) => [s.title, catName[s.category]]),
+      ...u.interests.map((i) => catName[i]),
+    ].join(' ').toLowerCase().includes(q));
+  }
+
+  list.sort((a, b) =>
+    (b.skills.length > 0) - (a.skills.length > 0) ||
+    (b.rating || 0) - (a.rating || 0) ||
+    b.review_count - a.review_count ||
+    b.id - a.id);
+
+  res.json({ members: list, total: users.length });
+});
+
+// A few recent 5-star reviews with text, for the home page.
+app.get('/api/reviews/featured', async (req, res) => {
+  const reviews = await all(`
+    SELECT r.text, r.rating, c.name AS client_name, c.city AS client_city, c.photo AS client_photo, c.avatar_hue AS client_hue,
+           p.id AS provider_id, p.name AS provider_name, s.category
+    FROM reviews r
+    JOIN users c ON c.id = r.client_id JOIN users p ON p.id = r.provider_id
+    JOIN bookings b ON b.id = r.booking_id JOIN skills s ON s.id = b.skill_id
+    WHERE r.rating = 5 AND length(r.text) > 20
+    ORDER BY r.created_at DESC LIMIT 12`);
+  // One review per practitioner and no repeated wording, up to three.
+  const seen = new Set();
+  const fresh = (r) => !seen.has(`p${r.provider_id}`) && !seen.has(`t${r.text}`) && seen.add(`p${r.provider_id}`).add(`t${r.text}`);
+  res.json({ reviews: reviews.filter(fresh).slice(0, 3) });
+});
+
+app.get('/api/members/:id', async (req, res) => {
+  const id = idParam(req.params.id);
+  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE id = ?`, id));
+  if (!u) fail(404, 'Member not found');
+  u.skills = await all('SELECT id, category, title, description, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', id);
+  u.availability = await all('SELECT weekday, start_hour, end_hour FROM availability WHERE user_id = ? ORDER BY weekday, start_hour', id);
+  u.reviews = await all(`
+    SELECT r.rating, r.text, r.created_at, c.id AS client_id, c.name AS client_name, c.photo AS client_photo, s.title AS skill_title
+    FROM reviews r JOIN users c ON c.id = r.client_id JOIN bookings b ON b.id = r.booking_id JOIN skills s ON s.id = b.skill_id
+    WHERE r.provider_id = ? ORDER BY r.created_at DESC LIMIT 30`, id);
+  u.sessions_done = (await one("SELECT COUNT(*) AS n FROM bookings WHERE provider_id = ? AND status = 'confirmed' AND date < ?", id, todayStr())).n;
+  const viewer = req.session.userId;
+  u.can_message = !!viewer && viewer !== id && await canMessage(viewer, id);
+  res.json({ member: u });
+});
+
+async function computeSlots(providerId, date, duration) {
+  const today = todayStr();
+  if (date < today || date > addDays(today, BOOKING_WINDOW_DAYS)) return [];
+  const ranges = await all('SELECT start_hour, end_hour FROM availability WHERE user_id = ? AND weekday = ?', providerId, weekdayOf(date));
+  const busy = [
+    ...await all("SELECT start_min, end_min FROM bookings WHERE provider_id = ? AND date = ? AND status IN ('pending', 'confirmed')", providerId, date),
+  ];
+  const earliest = date === today ? nowMin() + MIN_NOTICE_MIN : -1;
+  const seen = new Map();
+  for (const r of ranges) {
+    for (let s = r.start_hour * 60; s + duration <= r.end_hour * 60; s += 60) {
+      if (s < earliest || seen.has(s)) continue;
+      const e = s + duration;
+      seen.set(s, { start: s, label: fmtMin(s), free: !busy.some((b) => s < b.end_min && e > b.start_min) });
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.start - b.start);
+}
+
+app.get('/api/members/:id/slots', async (req, res) => {
+  const id = idParam(req.params.id);
+  const date = String(req.query.date || '');
+  if (!isValidDate(date)) fail(400, 'Invalid date');
+  const skill = await one('SELECT duration FROM skills WHERE id = ? AND user_id = ? AND active = 1', Number(req.query.skillId), id);
+  if (!skill) fail(404, 'Skill not found');
+  res.json({ slots: await computeSlots(id, date, skill.duration) });
+});
+
+// ---------- my profile ----------
+app.put('/api/me', auth, async (req, res) => {
+  const b = req.body || {};
+  const name = text(b.name, 60, { required: true, label: 'Name' });
+  const tagline = text(b.tagline, 120, { label: 'Tagline' });
+  const bio = text(b.bio, 1500, { label: 'About you' });
+  const city = text(b.city, 40, { label: 'City' });
+  const locality = text(b.locality, 60, { label: 'Locality' });
+  const languages = text(b.languages, 100, { label: 'Languages' });
+  const interests = (Array.isArray(b.interests) ? b.interests : []).filter((i) => CATEGORY_IDS.includes(i));
+  const hue = b.avatar_hue === undefined ? (await getUser(req.uid)).avatar_hue : int(b.avatar_hue, 0, 359, 'Avatar colour');
+  await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, city = ?, locality = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
+    name, tagline, bio, city, locality, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
+  res.json({ user: await getMe(req.uid) });
+});
+
+// ---------- profile photo ----------
+// The browser crops and re-encodes the photo to a square JPEG before upload,
+// so the server only accepts JPEG and checks its signature bytes.
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+
+function removePhotoFile(url) {
+  if (typeof url === 'string' && url.startsWith('/uploads/')) {
+    fs.rm(path.join(uploadDir, path.basename(url)), { force: true }, () => {});
+  }
+}
+
+app.post(PHOTO_PATH, auth, express.json({ limit: '3mb' }), async (req, res) => {
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(String(req.body?.image || ''));
+  if (!m) fail(400, 'Please choose a JPG, PNG or WebP photo');
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length > MAX_PHOTO_BYTES) fail(413, 'That photo is too large. Please try a smaller one.');
+  if (buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) fail(400, "That doesn't look like a valid photo");
+
+  const name = `u${req.uid}-${crypto.randomBytes(8).toString('hex')}.jpg`;
+  fs.writeFileSync(path.join(uploadDir, name), buf);
+  const old = (await one('SELECT photo FROM users WHERE id = ?', req.uid)).photo;
+  await run('UPDATE users SET photo = ? WHERE id = ?', `/uploads/${name}`, req.uid);
+  removePhotoFile(old);
+  res.json({ user: await getMe(req.uid) });
+});
+
+app.delete(PHOTO_PATH, auth, async (req, res) => {
+  const old = (await one('SELECT photo FROM users WHERE id = ?', req.uid)).photo;
+  await run("UPDATE users SET photo = '' WHERE id = ?", req.uid);
+  removePhotoFile(old);
+  res.json({ user: await getMe(req.uid) });
+});
+
+function readSkill(b = {}) {
+  const category = String(b.category || '');
+  if (!CATEGORY_IDS.includes(category)) fail(400, 'Please choose a category');
+  const mode = String(b.mode || '');
+  if (!MODES.includes(mode)) fail(400, 'Please choose how you offer this session');
+  const duration = Number(b.duration);
+  if (!DURATIONS.includes(duration)) fail(400, 'Please choose a session length');
+  return {
+    category, mode, duration,
+    title: text(b.title, 80, { required: true, label: 'Title' }),
+    description: text(b.description, 600, { label: 'Description' }),
+    price: int(b.price, 0, 100000, 'Price'),
+  };
+}
+
+app.get('/api/me/skills', auth, async (req, res) => {
+  res.json({ skills: await all('SELECT * FROM skills WHERE user_id = ? AND active = 1 ORDER BY id', req.uid) });
+});
+
+app.post('/api/me/skills', auth, async (req, res) => {
+  const s = readSkill(req.body);
+  if ((await one('SELECT COUNT(*) AS n FROM skills WHERE user_id = ? AND active = 1', req.uid)).n >= 12) fail(400, 'You can list up to 12 skills');
+  const r = await run('INSERT INTO skills (user_id, category, title, description, price, duration, mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    req.uid, s.category, s.title, s.description, s.price, s.duration, s.mode);
+  await run('UPDATE users SET is_provider = 1 WHERE id = ?', req.uid);
+  res.status(201).json({ skill: await one('SELECT * FROM skills WHERE id = ?', r.insertId) });
+});
+
+app.put('/api/me/skills/:id', auth, async (req, res) => {
+  const id = idParam(req.params.id);
+  if (!await one('SELECT 1 FROM skills WHERE id = ? AND user_id = ? AND active = 1', id, req.uid)) fail(404, 'Skill not found');
+  const s = readSkill(req.body);
+  await run('UPDATE skills SET category = ?, title = ?, description = ?, price = ?, duration = ?, mode = ? WHERE id = ?',
+    s.category, s.title, s.description, s.price, s.duration, s.mode, id);
+  res.json({ skill: await one('SELECT * FROM skills WHERE id = ?', id) });
+});
+
+app.delete('/api/me/skills/:id', auth, async (req, res) => {
+  const id = idParam(req.params.id);
+  const r = await run('UPDATE skills SET active = 0 WHERE id = ? AND user_id = ?', id, req.uid);
+  if (!r.changes) fail(404, 'Skill not found');
+  res.json({ ok: true });
+});
+
+app.put('/api/me/availability', auth, async (req, res) => {
+  const slots = Array.isArray(req.body?.slots) ? req.body.slots : fail(400, 'Invalid availability');
+  if (slots.length > 28) fail(400, 'Too many time ranges');
+  const clean = slots.map((s) => {
+    const weekday = int(s.weekday, 0, 6, 'Day');
+    const start = int(s.start_hour, 0, 23, 'Start hour');
+    const end = int(s.end_hour, 1, 24, 'End hour');
+    if (end <= start) fail(400, 'End time must be after start time');
+    return [weekday, start, end];
+  });
+  await tx(async ({ run }) => {
+    await run('DELETE FROM availability WHERE user_id = ?', req.uid);
+    for (const [w, s, e] of clean) await run('INSERT INTO availability (user_id, weekday, start_hour, end_hour) VALUES (?, ?, ?, ?)', req.uid, w, s, e);
+  });
+  res.json({ availability: await all('SELECT weekday, start_hour, end_hour FROM availability WHERE user_id = ? ORDER BY weekday, start_hour', req.uid) });
+});
+
+// ---------- bookings ----------
+const MODE_LABEL = { online: 'Online', in_person: 'In person' };
+
+const shapeBooking = (b, viewerId) => {
+  const { provider_email, client_email, ...rest } = b; // never send other people's email addresses
+  return { ...rest, past: isPast(b.date, b.end_min), cal: calLinks(b, viewerId, APP_URL) };
+};
+
+const BOOKING_EMAIL = {
+  pending: {
+    provider: (b) => [`New booking request: ${b.skill_title}`, `${b.client_name} would like to book you`, 'Please accept or decline it on bookmyhour. Until then it is pencilled into your calendar as a request.', 'Review the request'],
+    client: (b) => [`Request sent: ${b.skill_title}`, `Your request to ${b.provider_name} is in`, "We've pencilled it into your calendar. You'll hear from us as soon as they accept.", 'See my bookings'],
+  },
+  confirmed: {
+    provider: (b) => [`Confirmed: ${b.skill_title} with ${b.client_name}`, "It's booked", 'The session is confirmed and blocked in your calendar.', 'See my bookings'],
+    client: (b) => [`Confirmed: ${b.skill_title} with ${b.provider_name}`, "You're booked!", `${b.provider_name} accepted. The session is now confirmed in your calendar.`, 'See my bookings'],
+  },
+  declined: {
+    client: (b) => [`Not available: ${b.skill_title}`, 'That time did not work out', `${b.provider_name} couldn't take this booking, so we've removed it from your calendar. Pick another time that suits you.`, 'Find another time'],
+  },
+  cancelled: {
+    provider: (b) => [`Cancelled: ${b.skill_title}`, 'A session was cancelled', 'This session was cancelled and removed from your calendar.', 'See my bookings'],
+    client: (b) => [`Cancelled: ${b.skill_title}`, 'A session was cancelled', 'This session was cancelled and removed from your calendar.', 'See my bookings'],
+  },
+};
+
+/** After a booking is made or changes: email both people a calendar invite and update Google Calendars. */
+function bookingChanged(id) {
+  (async () => {
+    const b = await bookingForCal(id);
+    if (!b) return;
+    const invite = bookingInvite(b, APP_URL, fromAddress);
+    const templates = BOOKING_EMAIL[b.status] || {};
+    for (const role of ['provider', 'client']) {
+      const t = templates[role];
+      if (!t) continue;
+      const [subject, heading, intro, button] = t(b);
+      sendMail({
+        to: b[`${role}_email`], subject, invite,
+        ...layout({
+          heading, button, url: `${APP_URL}/bookings`,
+          intro: `${intro} ${b.skill_title}: ${invite.when}, ${MODE_LABEL[b.mode].toLowerCase()}.`,
+          outro: 'The calendar invite attached to this email keeps your calendar up to date.',
+        }),
+      }).catch(mailError);
+    }
+  })().catch((e) => console.error('Booking follow-up failed:', e.message));
+}
+
+app.post('/api/bookings', auth, async (req, res) => {
+  const b = req.body || {};
+  const skill = await one('SELECT * FROM skills WHERE id = ? AND active = 1', Number(b.skillId));
+  if (!skill) fail(404, 'This session is no longer available');
+  if (skill.user_id === req.uid) fail(400, "You can't book your own session");
+  const date = String(b.date || '');
+  if (!isValidDate(date)) fail(400, 'Please pick a date');
+  const start = Number(b.start);
+  const slot = (await computeSlots(skill.user_id, date, skill.duration)).find((s) => s.start === start);
+  if (!slot) fail(400, 'That time is not available. Please pick another slot.');
+  if (!slot.free) fail(409, 'Someone just booked that slot. Please pick another time.');
+  let mode = skill.mode;
+  if (mode === 'both') {
+    mode = b.mode;
+    if (mode !== 'online' && mode !== 'in_person') fail(400, 'Please choose online or in person');
+  }
+  const note = text(b.note, 500, { label: 'Note' });
+  const end = start + skill.duration;
+
+  // Check again inside a transaction, so two people can't grab the same slot at the same moment.
+  const r = await tx(async (q) => {
+    if (dialect === 'mysql') await q.one('SELECT id FROM users WHERE id = ? FOR UPDATE', skill.user_id); // one booking at a time per practitioner
+    const clash = await q.one(`SELECT id FROM bookings WHERE provider_id = ? AND date = ? AND status IN ('pending', 'confirmed')
+                              AND start_min < ? AND end_min > ?`, skill.user_id, date, end, start);
+    if (clash) fail(409, 'Someone just booked that slot. Please pick another time.');
+    return q.run(`INSERT INTO bookings (skill_id, provider_id, client_id, date, start_min, end_min, mode, price, note)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      skill.id, skill.user_id, req.uid, date, start, end, mode, skill.price, note);
+  });
+
+  await sendMessage(req.uid, skill.user_id,
+    `Booking request: ${skill.title}\n${fmtDate(date)} at ${fmtMin(start)} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${skill.price.toLocaleString('en-IN')}` +
+    (note ? `\n“${note}”` : ''), 'booking');
+  io.to(`u${skill.user_id}`).emit('booking', { id: r.insertId, type: 'new' });
+  bookingChanged(r.insertId); // calendar invites + Google Calendar, in the background
+
+  const booking = await bookingForCal(r.insertId);
+  res.status(201).json({ booking: { ...shapeBooking(booking, req.uid) } });
+});
+
+app.get('/api/bookings', auth, async (req, res) => {
+  const rows = (await all(`
+    SELECT b.*, s.title AS skill_title, s.category, s.duration,
+           p.name AS provider_name, p.avatar_hue AS provider_hue, p.locality AS provider_locality, p.city AS provider_city,
+           c.name AS client_name, c.avatar_hue AS client_hue,
+           (SELECT rating FROM reviews r WHERE r.booking_id = b.id) AS my_rating
+    FROM bookings b
+    JOIN skills s ON s.id = b.skill_id
+    JOIN users p ON p.id = b.provider_id
+    JOIN users c ON c.id = b.client_id
+    WHERE b.client_id = ? OR b.provider_id = ?
+    ORDER BY b.date, b.start_min`, req.uid, req.uid))
+    .map((b) => shapeBooking(b, req.uid));
+  res.json({
+    asClient: rows.filter((b) => b.client_id === req.uid),
+    asProvider: rows.filter((b) => b.provider_id === req.uid),
+  });
+});
+
+app.post('/api/bookings/:id/status', auth, async (req, res) => {
+  const id = idParam(req.params.id);
+  const status = String(req.body?.status || '');
+  const bk = await one('SELECT b.*, s.title FROM bookings b JOIN skills s ON s.id = b.skill_id WHERE b.id = ?', id);
+  if (!bk || (bk.provider_id !== req.uid && bk.client_id !== req.uid)) fail(404, 'Booking not found');
+  const isProvider = bk.provider_id === req.uid;
+  const past = isPast(bk.date, bk.end_min);
+
+  const allowed =
+    (isProvider && bk.status === 'pending' && ['confirmed', 'declined'].includes(status) && !past) ||
+    (status === 'cancelled' && ['pending', 'confirmed'].includes(bk.status) && !past);
+  if (!allowed) fail(400, 'This booking can no longer be changed');
+
+  // Only change it if nobody else changed it first (e.g. a cancel and an accept at the same moment)
+  const upd = await run('UPDATE bookings SET status = ? WHERE id = ? AND status = ?', status, id, bk.status);
+  if (!upd.changes) fail(409, 'This booking was just changed. Please refresh.');
+  const other = isProvider ? bk.client_id : bk.provider_id;
+  const when = `${fmtDate(bk.date)} at ${fmtMin(bk.start_min)}`;
+  const msg = {
+    confirmed: `Booking confirmed: ${bk.title} on ${when}. See you then!`,
+    declined: `Booking declined: ${bk.title} on ${when}. Feel free to pick another time.`,
+    cancelled: `Booking cancelled: ${bk.title} on ${when}.`,
+  }[status];
+  await sendMessage(req.uid, other, msg, 'booking');
+  io.to(`u${other}`).to(`u${req.uid}`).emit('booking', { id, type: status });
+  bookingChanged(id);
+  res.json({ ok: true });
+});
+
+app.post('/api/bookings/:id/review', auth, async (req, res) => {
+  const id = idParam(req.params.id);
+  const bk = await one('SELECT * FROM bookings WHERE id = ? AND client_id = ?', id, req.uid);
+  if (!bk) fail(404, 'Booking not found');
+  if (bk.status !== 'confirmed' || !isPast(bk.date, bk.end_min)) fail(400, 'You can review a session after it has happened');
+  if (await one('SELECT 1 FROM reviews WHERE booking_id = ?', id)) fail(409, 'You already reviewed this session');
+  const rating = int(req.body?.rating, 1, 5, 'Rating');
+  const reviewText = text(req.body?.text, 600, { label: 'Review' });
+  await run('INSERT INTO reviews (booking_id, provider_id, client_id, rating, text) VALUES (?, ?, ?, ?, ?)', id, bk.provider_id, req.uid, rating, reviewText);
+  res.status(201).json({ ok: true });
+});
+
+// ---------- calendar ----------
+const feedUrls = (token) => {
+  const https = `${APP_URL}/cal/${token}.ics`;
+  return {
+    feedUrl: https,
+    webcalUrl: https.replace(/^https?:/, 'webcal:'),
+    googleAddUrl: `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(https.replace(/^https?:/, 'webcal:'))}`,
+  };
+};
+
+app.get('/api/calendar', auth, async (req, res) => {
+  const row = await calendarRow(req.uid);
+  res.json({
+    ...feedUrls(row.feed_token),
+  });
+});
+
+app.post('/api/calendar/reset-feed', auth, async (req, res) => {
+  await calendarRow(req.uid);
+  await resetFeedToken(req.uid);
+  res.json(feedUrls((await calendarRow(req.uid)).feed_token));
+});
+
+// One booking as an .ics file (Apple Calendar, Outlook, or any calendar app)
+app.get('/api/bookings/:id/ics', auth, async (req, res) => {
+  const b = await bookingForCal(idParam(req.params.id));
+  if (!b || (b.provider_id !== req.uid && b.client_id !== req.uid)) fail(404, 'Booking not found');
+  res.set('Content-Disposition', `attachment; filename="booking-${b.id}.ics"`)
+    .type('text/calendar; charset=utf-8')
+    .send(buildIcs([b], req.uid, APP_URL));
+});
+
+// Private subscribed feed: all of a member's bookings, kept up to date in their calendar app
+app.get('/cal/:file', async (req, res) => {
+  const token = String(req.params.file).replace(/.ics$/, '');
+  if (limited(`feed:${req.ip}`, 120, 15 * 60e3)) return res.status(429).end();
+  const owner = await userByFeedToken(token);
+  if (!owner) return res.status(404).type('text/plain').send('Calendar not found. Get a new link from your bookmyhour profile.');
+  const me = await one('SELECT name FROM users WHERE id = ?', owner.user_id);
+  res.set({ 'Cache-Control': 'private, max-age=300', 'X-Robots-Tag': 'noindex' })
+    .type('text/calendar; charset=utf-8')
+    .send(buildIcs(await feedBookings(owner.user_id), owner.user_id, APP_URL, { name: `bookmyhour · ${me.name.split(' ')[0]}` }));
+});
+
+// ---------- messages ----------
+// Members can message each other only once a booking between them has been accepted.
+// (Booking updates such as "request sent" are still delivered as system messages.)
+const canMessage = async (a, b) => !!(await one(
+  `SELECT 1 AS ok FROM bookings WHERE status = 'confirmed'
+     AND ((provider_id = ? AND client_id = ?) OR (provider_id = ? AND client_id = ?)) LIMIT 1`, a, b, b, a));
+
+app.get('/api/conversations', auth, async (req, res) => {
+  const rows = await all(`
+    SELECT other_id, MAX(id) AS last_id FROM (
+      SELECT id, CASE WHEN from_id = ? THEN to_id ELSE from_id END AS other_id
+      FROM messages WHERE from_id = ? OR to_id = ?
+    ) AS t GROUP BY other_id ORDER BY last_id DESC`, req.uid, req.uid, req.uid);
+  const conversations = (await Promise.all(rows.map(async (r) => {
+    const u = await one('SELECT id, name, avatar_hue, photo, city, locality, tagline FROM users WHERE id = ?', r.other_id);
+    if (!u) return null;
+    return {
+      user: u,
+      last: await one('SELECT id, from_id, body, kind, created_at FROM messages WHERE id = ?', r.last_id),
+      unread: (await one('SELECT COUNT(*) AS n FROM messages WHERE from_id = ? AND to_id = ? AND is_read = 0', r.other_id, req.uid)).n,
+    };
+  }))).filter(Boolean);
+  res.json({ conversations });
+});
+
+app.get('/api/messages/:userId', auth, async (req, res) => {
+  const other = idParam(req.params.userId);
+  const user = await one('SELECT id, name, avatar_hue, photo, city, locality, tagline FROM users WHERE id = ?', other);
+  if (!user) fail(404, 'Member not found');
+  const messages = await all(`
+    SELECT * FROM (
+      SELECT * FROM messages
+      WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)
+      ORDER BY id DESC LIMIT 300
+    ) AS t ORDER BY id`, req.uid, other, other, req.uid);
+  await run('UPDATE messages SET is_read = 1 WHERE from_id = ? AND to_id = ? AND is_read = 0', other, req.uid);
+  res.json({ user, messages, canMessage: await canMessage(req.uid, other) });
+});
+
+app.post('/api/messages/:userId/read', auth, async (req, res) => {
+  const other = idParam(req.params.userId);
+  await run('UPDATE messages SET is_read = 1 WHERE from_id = ? AND to_id = ? AND is_read = 0', other, req.uid);
+  res.json({ ok: true });
+});
+
+app.post('/api/messages/:userId', auth, async (req, res) => {
+  const other = idParam(req.params.userId);
+  if (other === req.uid) fail(400, "You can't message yourself");
+  if (!await one('SELECT 1 FROM users WHERE id = ?', other)) fail(404, 'Member not found');
+  const body = text(req.body?.body, 2000, { required: true, label: 'Message' });
+  if (!(await canMessage(req.uid, other))) fail(403, 'You can send messages once a booking between you has been accepted.');
+  res.status(201).json({ message: await sendMessage(req.uid, other, body) });
+});
+
+// ---------- dev mailbox (local development only, localhost only) ----------
+if (DEV_MAIL) {
+  app.get('/dev/outbox', async (req, res) => {
+    const ip = req.socket.remoteAddress || '';
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip)) return res.status(404).end();
+    const mails = readOutbox();
+    const linkify = (t) => escHtml(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
+    res.set('Cache-Control', 'no-store').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Dev mailbox · bookmyhour.in</title>
+      <style>body{font:16px/1.5 Arial,sans-serif;margin:0;background:#f4f4f2;color:#0b0b0b}header{background:#0b0b0b;color:#fff;padding:16px 24px;border-bottom:4px solid #ff5a00}
+      h1{margin:0;font-size:22px;text-transform:uppercase}main{max-width:760px;margin:0 auto;padding:20px}.m{background:#fff;border:1px solid #ddd;margin-bottom:14px;padding:16px}
+      .m b{font-size:18px}.meta{color:#666;font-size:14px;margin:4px 0 10px}pre{white-space:pre-wrap;font:15px/1.5 Arial,sans-serif;margin:0}a{color:#c94400;word-break:break-all}</style>
+      <header><h1>Dev mailbox</h1><div style="color:#aaa;font-size:14px">Emails the site would have sent. Only on this computer while SMTP isn't set up. Refresh to see new ones.</div></header>
+      <main>${mails.length ? mails.map((m) => `<div class="m"><b>${escHtml(m.subject)}</b>
+        <div class="meta">To ${escHtml(m.to)} · ${new Date(m.at).toLocaleString('en-IN')}${m.invite ? ' · 📅 calendar invite attached' : ''}</div><pre>${linkify(m.text)}</pre>${m.invite ? `<details><summary>invite.ics</summary><pre style="font:12px monospace">${escHtml(m.invite)}</pre></details>` : ''}</div>`).join('')
+        : '<p>No emails yet. Try “Forgot password?” in the login box.</p>'}</main>`);
+  });
+}
+
+// ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
+app.get('/robots.txt', async (req, res) => {
+  res.type('text/plain').send(`User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /cal/
+Disallow: /messages
+Disallow: /bookings
+Disallow: /profile
+Disallow: /reset
+Disallow: /verify
+
+Sitemap: ${APP_URL}/sitemap.xml
+`);
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+  const urls = [
+    { loc: '/', priority: '1.0', freq: 'daily' },
+    { loc: '/explore', priority: '0.9', freq: 'daily' },
+    { loc: '/privacy', priority: '0.3', freq: 'monthly' },
+    { loc: '/terms', priority: '0.3', freq: 'monthly' },
+    ...CATEGORIES.map((c) => ({ loc: `/explore?category=${c.id}`, priority: '0.7', freq: 'daily' })),
+    ...(await all('SELECT u.id, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id'))
+      .map((u) => ({ loc: `/member/${u.id}`, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
+  ];
+  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map((u) => `  <url><loc>${escHtml(APP_URL + u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ''}<changefreq>${u.freq}</changefreq><priority>${u.priority}</priority></url>`).join('\n')}
+</urlset>
+`);
+});
+
+const INDEX_HTML = fs.readFileSync(path.join(import.meta.dirname, 'public', 'index.html'), 'utf8');
+const OG_IMAGE = fs.existsSync(path.join(import.meta.dirname, 'public', 'img', 'og-image.png')); // add a 1200x630 image here for link previews
+const SITE_TITLE = 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
+const SITE_DESC = 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.';
+const PAGE_ROUTES = [/^\/$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/];
+
+/** Title, description, canonical address and readable fallback content for a page. */
+async function pageSeo(p, query) {
+  const cat = CATEGORIES.find((c) => c.id === query.category);
+  if (p === '/') return { title: SITE_TITLE, desc: SITE_DESC, canonical: '/', h1: 'bookmyhour.in: book an hour with trainers, mentors, healers, readers and teachers', bodyHtml: ABOUT_HTML, bodyClass: 'about-app' };
+  if (p === '/privacy') return { title: 'Privacy policy · bookmyhour.in', desc: 'How bookmyhour.in collects, uses and protects your information, including Google sign-in and Google Calendar data.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
+  if (p === '/terms') return { title: 'Terms of use · bookmyhour.in', desc: 'The terms for using bookmyhour.in to list, find and book sessions.', canonical: '/terms', h1: 'Terms of use', bodyHtml: TERMS_HTML };
+  if (p === '/explore') {
+    const city = CITIES.includes(query.city) ? query.city : '';
+    const what = cat ? cat.name : 'Trainers, mentors, healers, readers and teachers';
+    const where = city ? ` in ${city}` : '';
+    const qs = new URLSearchParams({ ...(cat && { category: cat.id }), ...(city && { city }) });
+    return {
+      title: `${what}${where} · bookmyhour.in`,
+      desc: cat ? `${cat.blurb} Browse ${cat.name.toLowerCase()} practitioners${where} on bookmyhour.in, see prices and reviews, and book an hour.` : SITE_DESC,
+      canonical: `/explore${qs.size ? `?${qs}` : ''}`,
+      h1: `${what}${where}`,
+    };
+  }
+  const mm = p.match(/^\/member\/(\d+)$/);
+  if (mm) {
+    const u = await one('SELECT id, name, tagline, bio, city, locality FROM users WHERE id = ?', Number(mm[1]));
+    if (!u) return null;
+    const skills = await all('SELECT title, price FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', u.id);
+    const where = [u.locality, u.city].filter(Boolean).join(', ');
+    const what = skills.slice(0, 2).map((s) => s.title).join(', ');
+    return {
+      title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · bookmyhour.in`,
+      desc: (u.tagline || u.bio || `${u.name}${where ? ` from ${where}` : ''} on bookmyhour.in.`).replace(/\s+/g, ' ').slice(0, 160),
+      canonical: `/member/${u.id}`,
+      h1: u.name,
+      body: [u.tagline, where, skills.map((s) => `${s.title} from ₹${s.price}`).join(' · ')].filter(Boolean),
+      jsonLd: {
+        '@context': 'https://schema.org', '@type': 'Person', name: u.name, url: `${APP_URL}/member/${u.id}`,
+        ...(u.tagline && { description: u.tagline }),
+        ...(u.city && { address: { '@type': 'PostalAddress', addressLocality: u.locality || u.city, addressRegion: u.city, addressCountry: 'IN' } }),
+        ...(skills.length && { knowsAbout: skills.map((s) => s.title) }),
+      },
+    };
+  }
+  return { title: SITE_TITLE, desc: SITE_DESC, canonical: p, noindex: true }; // private pages
+}
+
+app.get(/^\/(?!api\/|auth\/|uploads\/|dev\/|socket\.io\/).*/, async (req, res, next) => {
+  const p = req.path.length > 1 ? req.path.replace(/\/+$/, '') : '/';
+  if (p !== req.path && PAGE_ROUTES.some((re) => re.test(p))) return res.redirect(301, p + (req.url.slice(req.path.length) || ''));
+  const known = PAGE_ROUTES.some((re) => re.test(p));
+  const seo = known ? await pageSeo(p, req.query) : null;
+  const t = seo || { title: 'Page not found · bookmyhour.in', desc: SITE_DESC, canonical: p, noindex: true };
+  const url = APP_URL + t.canonical;
+  const head = `<title>${escHtml(t.title)}</title>
+  <meta name="description" content="${escHtml(t.desc)}">
+  <link rel="canonical" href="${escHtml(url)}">
+  ${t.noindex ? '<meta name="robots" content="noindex">' : ''}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="bookmyhour.in">
+  <meta property="og:title" content="${escHtml(t.title)}">
+  <meta property="og:description" content="${escHtml(t.desc)}">
+  <meta property="og:url" content="${escHtml(url)}">
+  ${OG_IMAGE ? `<meta property="og:image" content="${escHtml(APP_URL)}/img/og-image.png">` : ''}
+  <meta name="twitter:card" content="${OG_IMAGE ? 'summary_large_image' : 'summary'}">${t.jsonLd ? `
+  <script type="application/ld+json">${JSON.stringify(t.jsonLd).replace(/</g, '\\u003c')}</script>` : ''}`;
+  // Readable text for crawlers and visitors without JavaScript; legal pages get their full text.
+  const fallback = t.bodyHtml
+    ? `<div class="container" data-ssr><article class="${t.bodyClass || 'legal'}"><h1>${escHtml(t.h1)}</h1>${t.bodyHtml}</article></div>`
+    : t.h1 ? `<noscript><div class="container"><h1>${escHtml(t.h1)}</h1>${(t.body || [t.desc]).map((x) => `<p>${escHtml(x)}</p>`).join('')}</div></noscript>` : '';
+  const html = INDEX_HTML
+    .replace(/<title>[\s\S]*?<\/title>\s*<meta name="description"[^>]*>/, head)
+    .replace(/(<main[^>]*id="app"[^>]*>)/, `$1${fallback}`);
+  res.status(seo ? 200 : 404).set('Cache-Control', 'no-cache').type('html').send(html);
+});
+
+// ---------- errors ----------
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((err, req, res, next) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'That is too large to upload' });
+  console.error(err);
+  res.status(500).json({ error: 'Something went wrong. Please try again.' });
+});
+
+// ---------- realtime ----------
+io.engine.use(sessionMw);
+io.on('connection', (socket) => {
+  const uid = socket.request.session?.userId;
+  if (!uid) return socket.disconnect(true);
+  socket.join(`u${uid}`);
+});
+
+server.listen(PORT, () => {
+  console.log(`✨ bookmyhour.in is running at http://localhost:${PORT}`);
+  if (DEV_MAIL) console.log(`📧 No SMTP set up: emails go to the dev mailbox at http://localhost:${PORT}/dev/outbox`);
+});
