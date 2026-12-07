@@ -469,6 +469,14 @@ app.get('/api/landing/popular', async (req, res) => {
 });
 
 // ---------- practices (categories) ----------
+// Add a practice that isn't listed (or get the existing one with that name). Logged-in members only.
+app.post('/api/categories', auth, async (req, res) => {
+  if (limited(`newcat:${req.uid}`, 20, 60 * 60e3)) fail(429, 'You have added a lot of practices. Please try again later.');
+  try {
+    res.json(await getOrCreateCategory(req.body?.name, req.uid));
+  } catch (e) { fail(e.status || 400, e.message); }
+});
+
 // Suggestions while someone types a practice, and whether it already exists.
 app.get('/api/categories/suggest', async (req, res) => {
   if (limited(`cat:${req.ip}`, 120, 60e3)) fail(429, 'Too many requests. Please wait a moment.');

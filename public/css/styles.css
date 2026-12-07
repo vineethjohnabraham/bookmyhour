@@ -955,3 +955,10 @@ svg.ic { flex-shrink: 0; }
 .series-dates li.no .ic { color: var(--bad); }
 .series-dates li small { margin-left: auto; text-decoration: none; font-size: .8rem; }
 .series-tag { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; font-weight: 700; padding: .2rem .6rem; border-radius: 999px; background: var(--blue-soft, #e8eeff); color: var(--blue-text); margin-left: .35rem; vertical-align: 1px; }
+
+/* add a practice to "I would like to try" */
+.add-interest { display: flex; gap: .5rem; margin-top: .6rem; }
+.add-interest input { flex: 1; min-width: 0; min-height: 44px; padding: .5rem .9rem; border: 1px dashed var(--line-2); border-radius: var(--r-sm); background: var(--surface); }
+.add-interest input:focus { outline: none; border-style: solid; border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-soft); }
+#my-sessions { scroll-margin-top: 90px; }
+.check input, .switch-row input { flex: none; margin-top: .15em; } /* checkboxes keep their size when the label wraps */

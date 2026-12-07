@@ -73,10 +73,16 @@ export async function editProfile(el) {
         <div class="field"><span>Your area</span>${placeInput({ value: [me.locality, me.city].filter(Boolean).join(', ') })}</div>
         <label class="field"><span>Languages</span><input name="languages" value="${esc(me.languages)}" maxlength="100" placeholder="e.g. English, Hindi, Tamil"></label>
         <p class="label">I'd like to try</p>
-        <div class="toggle-grid" style="margin-bottom:1.2rem">
+        <div class="toggle-grid" id="interest-grid">
           ${categories.map((c) => `<label class="check"><input type="checkbox" name="interests" value="${c.id}" ${me.interests.includes(c.id) ? 'checked' : ''}> ${icon(c.id, 18)} ${esc(c.name)}</label>`).join('')}
         </div>
-        <label class="check" style="margin-bottom:1.2rem"><input type="checkbox" name="is_provider" ${me.is_provider ? 'checked' : ''}> ${icon('trophy', 18)} I offer sessions and want to be booked</label>
+        <div class="add-interest">
+          <input type="text" id="new-interest" maxlength="40" placeholder="Not listed? Add it, e.g. Pottery" autocomplete="off" aria-label="Add another practice">
+          <button type="button" class="btn btn-sm" id="add-interest">${icon('plus', 16)} Add</button>
+        </div>
+        <div class="practice-status" id="interest-status" aria-live="polite"></div>
+        <label class="check" style="margin:1.2rem 0 .4rem"><input type="checkbox" name="is_provider" ${me.is_provider ? 'checked' : ''}> ${icon('trophy', 18)} I offer sessions and want to be booked</label>
+        <p class="small" style="margin:0 0 1.2rem"><a href="#my-sessions" class="more-link" id="go-sessions">${icon('plus', 15)} Add the sessions you offer in <b>My sessions</b></a></p>
         <button class="btn btn-primary btn-lg btn-block" type="submit">Save profile</button>
       </form>
 
@@ -95,7 +101,7 @@ export async function editProfile(el) {
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h2>My sessions</h2><button class="btn btn-sm btn-primary" id="add-skill">${icon('plus', 16)} Add</button></div>
+          <div class="panel-head" id="my-sessions"><h2>My sessions</h2><button class="btn btn-sm btn-primary" id="add-skill">${icon('plus', 16)} Add</button></div>
           <div id="skills"></div>
         </div>
 
@@ -165,6 +171,56 @@ export async function editProfile(el) {
       showPhoto(user);
       toast('Photo removed');
     } catch (err) { toast(err.message, 'bad'); }
+  });
+
+  // ----- add a practice to "I'd like to try" -----
+  const newInterest = $('#new-interest', el);
+  const interestStatus = $('#interest-status', el);
+  let interestTimer;
+  newInterest.addEventListener('input', () => {
+    clearTimeout(interestTimer);
+    const q = newInterest.value.trim();
+    if (q.length < 2) { interestStatus.innerHTML = ''; return; }
+    interestTimer = setTimeout(async () => {
+      const r = await api(`/categories/suggest?q=${encodeURIComponent(q)}`).catch(() => null);
+      if (!r || newInterest.value.trim() !== q) return;
+      interestStatus.className = 'practice-status';
+      interestStatus.innerHTML = r.exact
+        ? `${icon('check', 15)} <b>${esc(r.exact.name)}</b> is already listed. Add will tick it.`
+        : r.suggestions.length ? `Did you mean ${r.suggestions.map((c) => `<button type="button" class="handle-chip" data-pick="${esc(c.id)}">${esc(c.name)}</button>`).join(' ')}? Otherwise Add creates <b>${esc(q)}</b>.`
+          : `${icon('plus', 15)} Add creates <b>${esc(q)}</b> as a new practice.`;
+      interestStatus.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => tickInterest(state.meta.categories.find((c) => c.id === b.dataset.pick))));
+    }, 250);
+  });
+  function tickInterest(c) {
+    if (!c) return;
+    const grid = $('#interest-grid', el);
+    let box = grid.querySelector(`input[name=interests][value="${CSS.escape(c.id)}"]`);
+    if (!box) {
+      grid.insertAdjacentHTML('beforeend', `<label class="check"><input type="checkbox" name="interests" value="${esc(c.id)}"> ${icon(c.id, 18)} ${esc(c.name)}</label>`);
+      box = grid.querySelector(`input[name=interests][value="${CSS.escape(c.id)}"]`);
+    }
+    box.checked = true;
+    newInterest.value = '';
+    interestStatus.className = 'practice-status ok';
+    interestStatus.innerHTML = `${icon('check', 15)} <b>${esc(c.name)}</b> ticked. Press <b>Save profile</b> to keep it.`;
+  }
+  $('#add-interest', el).addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget; // remember it: currentTarget is gone after awaiting
+    const name = newInterest.value.trim();
+    if (!name) return newInterest.focus();
+    busy(btn, true, 'Adding');
+    try {
+      const { category, created } = await api('/categories', { method: 'POST', body: { name } });
+      if (created) await refreshPractices(); // now listed for everyone
+      tickInterest(category);
+    } catch (err) { toast(err.message, 'bad'); }
+    busy(btn, false);
+  });
+  newInterest.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('#add-interest', el).click(); } });
+  $('#go-sessions', el).addEventListener('click', (ev) => {
+    ev.preventDefault();
+    $('#my-sessions', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   // ----- page link -----
