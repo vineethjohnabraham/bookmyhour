@@ -3,6 +3,7 @@ import { state, setMe } from '../state.js';
 import { $, esc, icon, avatar, money, fmtHour, WEEKDAYS, MODE_TEXT, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
 import { resendVerification } from './account.js';
 import { calendarPanel } from '../calendar-ui.js';
+import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
 
 /**
  * Crop a picked image to a square (biased towards the top for portraits, where
@@ -81,6 +82,19 @@ export async function editProfile(el) {
       </form>
 
       <div style="display:grid;gap:1.5rem">
+        <div class="panel" id="page-link">
+          <div class="panel-head"><h2>Your page link</h2>${icon('globe', 22)}</div>
+          <p class="muted" style="margin-top:-.3rem">Choose a short link to share, so people can see your sessions and book you.</p>
+          <form id="handle-form" novalidate>
+            ${handleInput({ value: me.handle || '', placeholder: 'e.g. priya-yoga' })}
+            <div class="share-row">
+              <button class="btn btn-primary" type="submit">${me.handle ? 'Save link' : 'Create my link'}</button>
+              <button class="btn" type="button" id="share-mine">${icon('send', 16)} Share my page</button>
+              <a class="btn btn-ghost" id="view-mine" href="${me.handle ? `/${esc(me.handle)}` : `/member/${me.id}`}">${icon('eye', 16)} View</a>
+            </div>
+          </form>
+        </div>
+
         <div class="panel">
           <div class="panel-head"><h2>My sessions</h2><button class="btn btn-sm btn-primary" id="add-skill">${icon('plus', 16)} Add</button></div>
           <div id="skills"></div>
@@ -153,6 +167,29 @@ export async function editProfile(el) {
       toast('Photo removed');
     } catch (err) { toast(err.message, 'bad'); }
   });
+
+  // ----- page link -----
+  const hForm = $('#handle-form', el);
+  const handleState = wireHandle(hForm, { current: me.handle || '' });
+  hForm.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const btn = hForm.querySelector('[type=submit]');
+    const hs = handleState();
+    if (!hs.handle) return toast('Type the link you want first', 'bad');
+    if (!hs.ok) return toast('That link is not available. Please choose another.', 'bad');
+    busy(btn, true, 'Saving');
+    try {
+      const r = await api('/me/handle', { method: 'PUT', body: { handle: hs.handle } });
+      setMe(r.user, state.counts);
+      me.handle = r.user.handle;
+      handleState.setCurrent(me.handle);
+      $('#view-mine', el).href = `/${me.handle}`;
+      btn.dataset.label = 'Save link';
+      toast(`Your page is now ${pageUrl(me).replace(/^https?:\/\//, '')}`, 'ok', 6000);
+    } catch (err) { toast(err.message, 'bad'); }
+    busy(btn, false);
+  });
+  $('#share-mine', el).addEventListener('click', () => sharePage({ ...me, handle: me.handle }, { mine: true }));
 
   // ----- calendar -----
   const calBox = $('#calendar', el);

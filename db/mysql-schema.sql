@@ -21,10 +21,12 @@ CREATE TABLE IF NOT EXISTS users (
   google_sub     VARCHAR(64)   NULL,                 -- Google account id when linked
   is_provider    TINYINT(1)    NOT NULL DEFAULT 0,
   is_demo        TINYINT(1)    NOT NULL DEFAULT 0,   -- sample account created from the admin page
+  handle         VARCHAR(30)   NULL,                -- custom page name: bookmyhour.in/<handle>
   created_at     TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_email (email),
-  UNIQUE KEY uq_users_google (google_sub)
+  UNIQUE KEY uq_users_google (google_sub),
+  UNIQUE KEY uq_users_handle (handle)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS skills (

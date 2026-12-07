@@ -51,7 +51,8 @@ Copy `.env.example` to `.env` and fill in what you need. The app loads it automa
   - Each booking also has **Add to calendar** buttons (`calendar.js`, `public/js/calendar-ui.js`).
 - **Logins last 30 days and survive restarts**: sessions are stored in the database (`session-store.js`). Expired ones are swept hourly, and `npm run seed` logs everyone out.
 - **Live DMs** (Socket.IO): booking requests, confirmations and cancellations also show up in the chat.
-- **Admin page** (`/admin`, for the email in `ADMIN_EMAIL`): site numbers, every member (edit, set or reset password, log in as, delete), every booking (cancel), and one-click sample practitioners across north Bengaluru (`demo-data.js`, `admin.js`).
+- **Admin page** (`/admin`, for the superadmin set by `SUPERADMIN_ID` / `SUPERADMIN_PASSWORD`, or the email in `ADMIN_EMAIL`): site numbers, every member (edit, set or reset password, log in as, delete), every booking (cancel), and one-click sample practitioners across north Bengaluru (`demo-data.js`, `admin.js`).
+- **Page links**: members choose a link like `bookmyhour.in/priya-yoga` at sign-up or in their profile, checked live for availability (`handles.js`), and share it with Share / Copy / WhatsApp.
 - **My bookings**: upcoming and past bookings, accept/decline/cancel, and a review once a session has happened.
 - **My profile**: edit details, upload a profile photo, add/edit/remove skills, set weekly hours.
 - **Profile photos**: the browser crops the picked JPG/PNG/WebP to a square (biased to the top for portraits) and shrinks it to 480px JPEG before upload. The server accepts only JPEG up to 2 MB, checks the file signature, saves it as `data/uploads/u<id>-<random>.jpg`, and deletes the old file on replace or remove. Members without a photo show their initials.

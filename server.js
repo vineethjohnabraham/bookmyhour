@@ -17,6 +17,7 @@ import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isP
 import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
+import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect } from './mailer.js';
 import {
@@ -100,7 +101,7 @@ const login = (req, id) => new Promise((ok, no) => {
   });
 });
 
-const USER_COLS = 'id, name, tagline, bio, city, locality, languages, interests, avatar_hue, photo, is_provider, created_at';
+const USER_COLS = 'id, name, handle, tagline, bio, city, locality, languages, interests, avatar_hue, photo, is_provider, created_at';
 const shapeUser = (u) => u && ({
   ...u,
   is_provider: !!u.is_provider,
@@ -113,7 +114,8 @@ const getMe = async (id) => {
     const p = await one('SELECT email, email_verified FROM users WHERE id = ?', id);
     u.email = p.email;
     u.email_verified = !!p.email_verified;
-    u.is_admin = u.email_verified && ADMIN_EMAILS.map((e) => e.toLowerCase()).includes(String(p.email).toLowerCase());
+    u.is_admin = u.email_verified && isAdminEmail(p.email);
+    u.is_superadmin = !!SUPERADMIN_PASSWORD && String(p.email).toLowerCase() === SUPERADMIN_EMAIL;
   }
   return u;
 };
@@ -197,6 +199,33 @@ const mailError = (e) => console.error('Email failed to send:', e.message);
 // Site owner alert for every new member. Set ADMIN_EMAIL (one or more addresses, comma-separated).
 const ADMIN_EMAILS = String(process.env.ADMIN_EMAIL || '').split(',').map((s) => s.trim()).filter(Boolean);
 
+// Superadmin: a login set only by environment variables (SUPERADMIN_ID, SUPERADMIN_PASSWORD),
+// never stored in the code. It has a hidden account so the rest of the site works as normal,
+// but it can't be logged into with any password other than SUPERADMIN_PASSWORD.
+const SUPERADMIN_ID = String(process.env.SUPERADMIN_ID || 'superadmin').trim().toLowerCase();
+const SUPERADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || '';
+const SUPERADMIN_EMAIL = SUPERADMIN_ID.includes('@') ? SUPERADMIN_ID : `${SUPERADMIN_ID}@superadmin.local`;
+const isAdminEmail = (email) => {
+  const e = String(email || '').toLowerCase();
+  return (!!SUPERADMIN_PASSWORD && e === SUPERADMIN_EMAIL) || ADMIN_EMAILS.map((a) => a.toLowerCase()).includes(e);
+};
+const sameText = (a, b) => {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+async function superadminAccount() {
+  let u = await one('SELECT id FROM users WHERE email = ?', SUPERADMIN_EMAIL);
+  if (!u) {
+    const unusable = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10); // only SUPERADMIN_PASSWORD works
+    const r = await run(
+      "INSERT INTO users (name, email, password_hash, email_verified, avatar_hue, interests) VALUES ('Super Admin', ?, ?, 1, 220, '')",
+      SUPERADMIN_EMAIL, unusable);
+    u = { id: r.insertId };
+  }
+  return u.id;
+}
+
 // Sample accounts have no real mailbox: their emails go to the admin, marked with who they were for.
 setRecipientRedirect(async (to) => {
   const u = await one('SELECT name, email, is_demo FROM users WHERE email = ?', String(to).toLowerCase());
@@ -276,12 +305,18 @@ app.post('/api/auth/signup', async (req, res) => {
   const city = text(b.city, 40, { label: 'City' });
   const locality = text(b.locality, 60, { label: 'Locality' });
   if (await one('SELECT 1 FROM users WHERE email = ?', email)) fail(409, 'An account with this email already exists. Try logging in.');
+  let handle = null;
+  if (typeof b.handle === 'string' && b.handle.trim()) {
+    const c = await checkHandle(b.handle);
+    if (!c.available) fail(409, `Page name: ${c.reason}`);
+    handle = c.handle;
+  }
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    'INSERT INTO users (name, email, password_hash, city, locality, is_provider, avatar_hue) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    name, email, hash, city, locality, b.is_provider ? 1 : 0, crypto.randomInt(0, 360),
-  );
+    'INSERT INTO users (name, email, password_hash, city, locality, is_provider, avatar_hue, handle) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    name, email, hash, city, locality, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle,
+  ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
   sendVerifyEmail({ id, name, email }).catch(mailError);
@@ -296,7 +331,7 @@ app.post('/api/auth/forgot', async (req, res) => {
   const emailLimited = limited(`forgot:${email}`, 3, 15 * 60e3);
   if (ipLimited) fail(429, 'Too many requests. Please wait a few minutes and try again.');
   const u = await one('SELECT id, name, email FROM users WHERE email = ?', email);
-  if (u && !emailLimited) sendResetEmail(u).catch(mailError);
+  if (u && !emailLimited && u.email !== SUPERADMIN_EMAIL) sendResetEmail(u).catch(mailError);
   res.json({ ok: true });
 });
 
@@ -359,6 +394,14 @@ app.post('/api/auth/login', async (req, res) => {
   const b = req.body || {};
   const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
   const password = typeof b.password === 'string' ? b.password : '';
+  if (limited(`login:${req.ip}`, 30, 15 * 60e3)) fail(429, 'Too many login attempts. Please wait a few minutes.');
+  if (SUPERADMIN_PASSWORD && (email === SUPERADMIN_ID || email === SUPERADMIN_EMAIL)) {
+    if (limited(`superadmin:${req.ip}`, 8, 15 * 60e3)) fail(429, 'Too many attempts. Please wait a few minutes.');
+    if (!sameText(password.trim(), SUPERADMIN_PASSWORD.trim())) fail(401, 'Email or password is incorrect');
+    const id = await superadminAccount();
+    await login(req, id);
+    return res.json({ user: await getMe(id), counts: await counts(id) });
+  }
   const u = await one('SELECT id, password_hash FROM users WHERE email = ?', email);
   // Exact match first; then without stray spaces a phone keyboard may have added.
   const matches = u && ((await bcrypt.compare(password, u.password_hash)) ||
@@ -382,6 +425,39 @@ app.get('/api/auth/me', async (req, res) => {
   res.json({ user, counts: user ? await counts(id) : { unread: 0, pending: 0 } });
 });
 
+// ---------- page names (bookmyhour.in/<handle>) ----------
+// A unique index protects against two people saving the same name at the same moment.
+const dupHandle = (e) => {
+  if (/duplicate|unique/i.test(e?.message || '') && /handle/i.test(e?.message || '')) fail(409, 'That page name was just taken. Please choose another.');
+  throw e;
+};
+
+// Is this name free? ?h=priya-yoga. With ?name=Priya Sharma and no h, suggests a free one.
+app.get('/api/handles/check', async (req, res) => {
+  if (limited(`handle:${req.ip}`, 120, 60e3)) fail(429, 'Too many checks. Please wait a moment.');
+  const h = String(req.query.h || '');
+  if (!h.trim()) return res.json({ suggestion: await suggestFromName(String(req.query.name || '').slice(0, 60), String(req.query.locality || '').slice(0, 60)) });
+  res.json(await checkHandle(h.slice(0, 60), req.session.userId || null));
+});
+
+app.put('/api/me/handle', auth, async (req, res) => {
+  const raw = typeof req.body?.handle === 'string' ? req.body.handle : '';
+  if (!raw.trim()) {
+    await run('UPDATE users SET handle = NULL WHERE id = ?', req.uid);
+    return res.json({ user: await getMe(req.uid) });
+  }
+  const c = await checkHandle(raw, req.uid);
+  if (!c.available) fail(409, c.reason);
+  await run('UPDATE users SET handle = ? WHERE id = ?', c.handle, req.uid).catch(dupHandle);
+  res.json({ user: await getMe(req.uid) });
+});
+
+app.get('/api/members/by-handle/:handle', async (req, res) => {
+  const u = await one('SELECT id FROM users WHERE handle = ?', String(req.params.handle).toLowerCase());
+  if (!u) fail(404, 'No one has that page name');
+  res.json({ id: u.id });
+});
+
 // ---------- members ----------
 const RATING_COLS = `
   (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE provider_id = users.id) AS rating,
@@ -394,7 +470,7 @@ app.get('/api/members', async (req, res) => {
   const mode = String(req.query.mode || '');
   const type = String(req.query.type || 'all');
 
-  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users ORDER BY created_at DESC`)).map(shapeUser);
+  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE email <> ? ORDER BY created_at DESC`, SUPERADMIN_EMAIL)).map(shapeUser);
   const skillsByUser = new Map();
   for (const s of await all('SELECT id, user_id, category, title, price, duration, mode FROM skills WHERE active = 1 ORDER BY price')) {
     if (!skillsByUser.has(s.user_id)) skillsByUser.set(s.user_id, []);
@@ -446,7 +522,7 @@ app.get('/api/reviews/featured', async (req, res) => {
 
 app.get('/api/members/:id', async (req, res) => {
   const id = idParam(req.params.id);
-  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE id = ?`, id));
+  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE id = ? AND email <> ?`, id, SUPERADMIN_EMAIL));
   if (!u) fail(404, 'Member not found');
   u.skills = await all('SELECT id, category, title, description, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', id);
   u.availability = await all('SELECT weekday, start_hour, end_hour FROM availability WHERE user_id = ? ORDER BY weekday, start_hour', id);
@@ -865,7 +941,7 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
-registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, mailError, io, bookingChanged });
+registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {
@@ -892,8 +968,8 @@ app.get('/sitemap.xml', async (req, res) => {
     { loc: '/privacy', priority: '0.3', freq: 'monthly' },
     { loc: '/terms', priority: '0.3', freq: 'monthly' },
     ...CATEGORIES.map((c) => ({ loc: `/explore?category=${c.id}`, priority: '0.7', freq: 'daily' })),
-    ...(await all('SELECT u.id, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id'))
-      .map((u) => ({ loc: `/member/${u.id}`, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
+    ...(await all('SELECT u.id, u.handle, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id, u.handle'))
+      .map((u) => ({ loc: u.handle ? `/${u.handle}` : `/member/${u.id}`, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
   ];
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -906,7 +982,8 @@ const INDEX_HTML = fs.readFileSync(path.join(import.meta.dirname, 'public', 'ind
 const OG_IMAGE = fs.existsSync(path.join(import.meta.dirname, 'public', 'img', 'og-image.png')); // add a 1200x630 image here for link previews
 const SITE_TITLE = 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
 const SITE_DESC = 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.';
-const PAGE_ROUTES = [/^\/$/, /^\/admin$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/];
+const PAGE_ROUTES = [/^\/$/, /^\/admin$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/,
+  /^\/[a-z0-9-]{3,30}$/]; // last: someone's page name (an unknown name gives a 404)
 
 /** Title, description, canonical address and readable fallback content for a page. */
 async function pageSeo(p, query) {
@@ -927,20 +1004,25 @@ async function pageSeo(p, query) {
     };
   }
   const mm = p.match(/^\/member\/(\d+)$/);
-  if (mm) {
-    const u = await one('SELECT id, name, tagline, bio, city, locality FROM users WHERE id = ?', Number(mm[1]));
+  // Custom page name, e.g. /priya-yoga (site pages like /admin are reserved words, so they skip this)
+  const hm = !mm && !handleProblem(p.slice(1)) && p.match(/^\/([a-z0-9-]{3,30})$/);
+  if (mm || hm) {
+    const u = mm
+      ? await one('SELECT id, name, tagline, bio, city, locality, handle FROM users WHERE id = ?', Number(mm[1]))
+      : await one('SELECT id, name, tagline, bio, city, locality, handle FROM users WHERE handle = ?', hm[1]);
     if (!u) return null;
+    const pageUrl = u.handle ? `/${u.handle}` : `/member/${u.id}`;
     const skills = await all('SELECT title, price FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', u.id);
     const where = [u.locality, u.city].filter(Boolean).join(', ');
     const what = skills.slice(0, 2).map((s) => s.title).join(', ');
     return {
       title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · bookmyhour.in`,
       desc: (u.tagline || u.bio || `${u.name}${where ? ` from ${where}` : ''} on bookmyhour.in.`).replace(/\s+/g, ' ').slice(0, 160),
-      canonical: `/member/${u.id}`,
+      canonical: pageUrl,
       h1: u.name,
       body: [u.tagline, where, skills.map((s) => `${s.title} from ₹${s.price}`).join(' · ')].filter(Boolean),
       jsonLd: {
-        '@context': 'https://schema.org', '@type': 'Person', name: u.name, url: `${APP_URL}/member/${u.id}`,
+        '@context': 'https://schema.org', '@type': 'Person', name: u.name, url: `${APP_URL}${pageUrl}`,
         ...(u.tagline && { description: u.tagline }),
         ...(u.city && { address: { '@type': 'PostalAddress', addressLocality: u.locality || u.city, addressRegion: u.city, addressCountry: 'IN' } }),
         ...(skills.length && { knowsAbout: skills.map((s) => s.title) }),

@@ -3,14 +3,23 @@ import { state } from '../state.js';
 import { requireLogin } from '../auth.js';
 import { art, CAT_ART } from '../art.js';
 import { addToCalendar } from '../calendar-ui.js';
+import { sharePage } from '../handle-ui.js';
 import {
   $, esc, icon, avatar, bigName, initials, cat, money, fmtDate, fmtMin, fmtHour, addDays, dateObj, WEEKDAYS,
   MODE_TEXT, modeLabel, stars, place, timeAgo, openModal, toast, busy, navigate, setMeta,
 } from '../ui.js';
 
+/** bookmyhour.in/<page-name> → the same profile page. */
+export async function profileByHandle(el, ctx) {
+  const { id } = await api(`/members/by-handle/${encodeURIComponent(ctx.match[1])}`);
+  return profile(el, { ...ctx, match: [null, id] });
+}
+
 export async function profile(el, { match, params, signal }) {
   const id = Number(match[1]);
   const { member: m } = await api(`/members/${id}`);
+  // Show the nicer address in the browser bar when they have a page name
+  if (m.handle && location.pathname !== `/${m.handle}`) history.replaceState(null, '', `/${m.handle}${location.search}${location.hash}`);
   setMeta({
     title: `${m.name}${m.skills?.length ? ` · ${m.skills.map((s) => s.title).slice(0, 2).join(', ')}` : ''}`,
     description: (m.tagline || m.bio || `${m.name} on bookmyhour.in`).slice(0, 160),
@@ -39,8 +48,10 @@ export async function profile(el, { match, params, signal }) {
         </div>
         <div class="phead-actions">
           ${isMe
-            ? `<a class="btn btn-primary" href="/profile">${icon('edit', 18)} Edit profile</a>`
+            ? `<a class="btn btn-primary" href="/profile">${icon('edit', 18)} Edit profile</a>
+               <button class="btn" id="share-btn">${icon('send', 18)} Share my page</button>`
             : `${m.can_message ? `<button class="btn" id="msg-btn">${icon('message', 18)} Message</button>` : ''}
+               <button class="btn" id="share-btn" aria-label="Share this page">${icon('send', 18)} Share</button>
                ${isPro ? `<a class="btn btn-primary" href="#book" id="jump-book">${icon('calendar', 18)} Book a session</a>` : ''}`}
         </div>
       </div>
@@ -136,6 +147,7 @@ export async function profile(el, { match, params, signal }) {
     <button class="btn btn-primary" id="bar-book">Book a time ${icon('arrowRight', 18, 'ic-go')}</button>
   </div>` : ''}`;
 
+  $('#share-btn', el)?.addEventListener('click', () => sharePage(m, { mine: isMe }));
   $('#msg-btn', el)?.addEventListener('click', () => requireLogin(() => { navigate(`/messages/${m.id}`); }));
   $('#jump-book', el)?.addEventListener('click', (e) => { e.preventDefault(); $('#book', el).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 

@@ -4,17 +4,24 @@ import bcrypt from 'bcryptjs';
 import { one, all, run, tx } from './db.js';
 import { CATEGORY_IDS, CITIES } from './constants.js';
 import { demoPractitioners } from './demo-data.js';
+import { normaliseHandle, handleProblem } from './handles.js';
 import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
-  const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, mailError, io } = h;
+  const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
 
   const isAdminId = async (id) => {
-    if (!id || !ADMIN_EMAILS.length) return false;
+    if (!id) return false;
     const u = await one('SELECT email, email_verified FROM users WHERE id = ?', id);
-    return !!u && !!u.email_verified && ADMIN_EMAILS.map((e) => e.toLowerCase()).includes(String(u.email).toLowerCase());
+    return !!u && !!u.email_verified && isAdminEmail(u.email);
   };
   h.isAdminId = isAdminId;
+
+  // The superadmin's account is managed only through its environment variables.
+  const notSuper = async (id) => {
+    const u = await one('SELECT email FROM users WHERE id = ?', id);
+    if (u && String(u.email).toLowerCase() === SUPERADMIN_EMAIL) fail(403, 'The superadmin account is set in the server settings and cannot be changed here.');
+  };
 
   // While "logged in as" someone, admin powers are off until they switch back.
   const admin = async (req, res, next) => {
@@ -73,7 +80,7 @@ export function registerAdmin(app, h) {
         (SELECT COUNT(*) FROM bookings b WHERE b.provider_id = u.id OR b.client_id = u.id) AS booking_count
       FROM users u ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY u.id DESC LIMIT 500`, ...params);
-    res.json({ users: users.map((u) => ({ ...u, is_admin: ADMIN_EMAILS.map((e) => e.toLowerCase()).includes(u.email.toLowerCase()) })) });
+    res.json({ users: users.map((u) => ({ ...u, is_admin: isAdminEmail(u.email) })) });
   });
 
   app.get('/api/admin/users/:id', admin, async (req, res) => {
@@ -91,6 +98,7 @@ export function registerAdmin(app, h) {
 
   app.put('/api/admin/users/:id', admin, async (req, res) => {
     const id = idParam(req.params.id);
+    await notSuper(id);
     const b = req.body || {};
     if (!(await one('SELECT id FROM users WHERE id = ?', id))) fail(404, 'User not found');
     const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
@@ -107,6 +115,7 @@ export function registerAdmin(app, h) {
   // Set a new password directly, or email the person a reset link.
   app.post('/api/admin/users/:id/password', admin, async (req, res) => {
     const id = idParam(req.params.id);
+    await notSuper(id);
     const u = await one('SELECT id, name, email FROM users WHERE id = ?', id);
     if (!u) fail(404, 'User not found');
     if (req.body?.sendLink) {
@@ -124,6 +133,7 @@ export function registerAdmin(app, h) {
   // See the site as this person (to answer their bookings and messages). "Back to admin" returns.
   app.post('/api/admin/users/:id/login-as', admin, async (req, res) => {
     const id = idParam(req.params.id);
+    await notSuper(id);
     if (id === req.uid) fail(400, "That's you");
     if (!(await one('SELECT id FROM users WHERE id = ?', id))) fail(404, 'User not found');
     req.session.adminId = req.uid;
@@ -141,6 +151,7 @@ export function registerAdmin(app, h) {
 
   app.delete('/api/admin/users/:id', admin, async (req, res) => {
     const id = idParam(req.params.id);
+    await notSuper(id);
     if (id === req.uid) fail(400, "You can't delete your own account here");
     if (!(await one('SELECT id FROM users WHERE id = ?', id))) fail(404, 'User not found');
     await deleteUsers([id]);
@@ -206,14 +217,21 @@ export function registerAdmin(app, h) {
     const hash = await bcrypt.hash(password, 10);
     const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 19) + 'Z';
     let created = 0;
+    const taken = new Set((await all('SELECT handle FROM users WHERE handle IS NOT NULL')).map((r) => r.handle));
+    const freeHandle = (p) => {
+      for (const h of [normaliseHandle(p.name), normaliseHandle(`${p.name} ${p.locality}`).slice(0, 30), ...[2, 3, 4, 5].map((n) => `${normaliseHandle(p.name).slice(0, 27)}${n}`)]) {
+        if (!handleProblem(h) && !taken.has(h)) { taken.add(h); return h; }
+      }
+      return null;
+    };
     await tx(async (q) => {
       for (const [i, p] of people.entries()) {
         if (existing.has(p.email)) continue;
         if (!CITIES.includes(p.city)) p.city = 'Bengaluru';
         const r = await q.run(
-          `INSERT INTO users (name, email, password_hash, tagline, bio, city, locality, languages, interests, avatar_hue, is_provider, email_verified, is_demo, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1, 1, ?)`,
-          p.name, p.email, hash, p.tagline, p.bio, p.city, p.locality, p.languages, p.hue, ago(5 + (i % 120)));
+          `INSERT INTO users (name, email, password_hash, tagline, bio, city, locality, languages, interests, avatar_hue, is_provider, email_verified, is_demo, created_at, handle)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1, 1, ?, ?)`,
+          p.name, p.email, hash, p.tagline, p.bio, p.city, p.locality, p.languages, p.hue, ago(5 + (i % 120)), freeHandle(p));
         for (const s of p.skills) {
           if (!CATEGORY_IDS.includes(s.category)) continue;
           await q.run('INSERT INTO skills (user_id, category, title, description, price, duration, mode) VALUES (?, ?, ?, ?, ?, ?, ?)',

@@ -4,7 +4,7 @@ import { $, esc, avatar, icon, toast, loaderHTML, navigate, setMeta, enhancePass
 import { openAuth, logout } from './auth.js';
 import { home } from './views/home.js';
 import { explore } from './views/explore.js';
-import { profile } from './views/profile.js';
+import { profile, profileByHandle } from './views/profile.js';
 import { messages } from './views/messages.js';
 import { bookings } from './views/bookings.js';
 import { editProfile } from './views/edit-profile.js';
@@ -25,6 +25,8 @@ const routes = [
   [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information.'],
   [/^\/admin$/, adminPage, 'Admin'],
   [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
+  // Must stay last: someone's page link, e.g. /priya-yoga (the site's own pages above win)
+  [/^\/([a-z0-9-]{3,30})$/, profileByHandle, 'Member profile'],
 ];
 
 // ---------- "please confirm your email" banner ----------

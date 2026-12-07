@@ -109,7 +109,10 @@ Test it: on the site use **Log in → Forgot password?** with your own email. Th
 
 ## Admin page
 
-Open **https://bookmyhour.in/admin** while logged in with the email in `ADMIN_EMAIL`. That account must have its email confirmed. If you don't have an account with that email yet, use **Join free** and confirm the email first.
+There are two ways in:
+
+- **Superadmin (recommended):** in **Setup Node.js App → Environment variables** add `SUPERADMIN_ID` (for example `superadmin`) and `SUPERADMIN_PASSWORD` (a long password only you know), then **Restart**. Log in with the ID in the **Email** box and that password, then open **https://bookmyhour.in/admin** or **Admin** in your account menu. The superadmin is hidden from Explore, can't be changed or deleted from the admin page, and only the password in the environment variable works for it. To change the password, change the variable and restart.
+- **Your own member account:** the email in `ADMIN_EMAIL`, once that email is confirmed.
 
 - **Overview:** members, practitioners, bookings by status, messages, reviews and top localities.
 - **People:** search everyone. Use **Edit** to change any profile, **Password** to set a new one or email a reset link, **Log in as** to see the site as that person and answer their bookings and messages (use **Back to admin** at the top to return), and the bin icon to delete an account.

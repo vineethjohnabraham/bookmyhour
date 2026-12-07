@@ -75,7 +75,7 @@ export function memberCard(m, i = 0) {
     : (m.interests || []).map((c) => `<span class="tag">${icon(c, 14)} ${esc(cat(c).name)}</span>`).join('');
 
   return `
-    <a class="pcard" href="/member/${m.id}" style="animation-delay:${Math.min(i, 12) * 40}ms">
+    <a class="pcard" href="${m.handle ? `/${esc(m.handle)}` : `/member/${m.id}`}" style="animation-delay:${Math.min(i, 12) * 40}ms">
       <div class="pcard-head">
         ${avatar(m, 'lg')}
         <div style="min-width:0">

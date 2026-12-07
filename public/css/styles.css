@@ -750,3 +750,17 @@ input::-ms-reveal, input::-ms-clear { display: none; } /* Edge's own eye, so the
   .a-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .a-bars div { grid-template-columns: 110px 1fr 34px; }
 }
+
+/* page link (bookmyhour.in/<name>) */
+.handle-box { display: flex; align-items: stretch; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; transition: border-color .2s, box-shadow .2s; }
+.handle-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-soft); }
+.handle-prefix { display: flex; align-items: center; padding: 0 .2rem 0 1rem; color: var(--muted); font-weight: 600; white-space: nowrap; background: var(--bg-2); border-right: 1px solid var(--line); padding-right: .7rem; }
+.handle-box input { flex: 1; min-width: 0; border: 0 !important; box-shadow: none !important; min-height: 50px; padding: .65rem .8rem; background: transparent; font-weight: 600; }
+.handle-box input:focus { outline: none; }
+.handle-status { min-height: 1.4rem; margin: .45rem 0 .2rem; font-size: .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.handle-status.ok { color: #1f7a32; }
+.handle-status.bad { color: var(--bad); }
+.handle-chip { border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); border-radius: 999px; padding: .2rem .7rem; font-weight: 600; cursor: pointer; min-height: 32px; }
+.handle-chip:hover { border-color: var(--ink); }
+.share-row { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .9rem; }
+@media (max-width: 480px) { .handle-prefix { padding-left: .7rem; font-size: .85rem; } }

@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { state, setMe } from './state.js';
 import { $, esc, icon, openModal, toast, busy, navigate } from './ui.js';
+import { handleInput, wireHandle } from './handle-ui.js';
 
 export function openAuth(mode = 'login', { onDone } = {}) {
   const cities = state.meta.cities.map((c) => `<option>${esc(c)}</option>`).join('');
@@ -29,6 +30,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
             <label class="check"><input type="radio" name="goal" value="learn" checked> ${icon('calendar', 18)} Book sessions</label>
             <label class="check"><input type="radio" name="goal" value="offer"> ${icon('trophy', 18)} Offer my skills</label>
           </div>
+          <div class="field"><span>Your page link <small>(optional, to share with people)</small></span>${handleInput({ placeholder: 'e.g. priya-yoga' })}</div>
         </div>
         <button class="btn btn-primary btn-lg btn-block" type="submit"></button>
       </form>
@@ -72,6 +74,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     form.requestSubmit();
   }));
   setMode(mode);
+  const handleState = wireHandle(form, { nameInput: form.name, localityInput: form.locality, optional: true });
 
   // ----- forgot password -----
   const forgot = $('#forgot-form', m.el);
@@ -113,6 +116,11 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     const btn = $('button[type=submit]', form);
     errBox.hidden = true;
     const f = Object.fromEntries(new FormData(form));
+    if (mode === 'signup' && f.handle) {
+      const hs = handleState();
+      if (!hs.ok) { errBox.textContent = 'Please choose a different page link, or leave it empty.'; errBox.hidden = false; return; }
+      f.handle = hs.handle;
+    }
     busy(btn, true);
     try {
       const r = mode === 'login'
