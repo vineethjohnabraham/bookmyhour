@@ -63,6 +63,7 @@ Copy `.env.example` to `.env` and fill in what you need. The app loads it automa
   - Search Console and Bing verification can be set in `.env`.
 - **Practices**: members can add a practice that isn't listed (when adding a session or joining); it's saved and offered to everyone from then on, with typo and synonym matching to avoid duplicates (`categories.js`). Admins can rename or remove them.
 - **Page links**: members choose a link like `bookmyhour.in/priya-yoga` at sign-up or in their profile, checked live for availability (`handles.js`), and share it with Share / Copy / WhatsApp.
+- **Recurring bookings**: when booking, choose One time, Weekly or Every 2 weeks and 2 to 12 sessions. The form shows which dates are free (busy ones are skipped), the practitioner can accept or decline the whole series at once, either person can cancel one session or all upcoming ones, and both get one email whose calendar invite holds every session.
 - **My bookings**: upcoming and past bookings, accept/decline/cancel, and a review once a session has happened.
 - **My profile**: edit details, upload a profile photo, add/edit/remove skills, set weekly hours.
 - **Profile photos**: the browser crops the picked JPG/PNG/WebP to a square (biased to the top for portraits) and shrinks it to 480px JPEG before upload. The server accepts only JPEG up to 2 MB, checks the file signature, saves it as `data/uploads/u<id>-<random>.jpg`, and deletes the old file on replace or remove. Members without a photo show their initials.

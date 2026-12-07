@@ -765,19 +765,29 @@ const BOOKING_EMAIL = {
   },
 };
 
-/** After a booking is made or changes: email both people a calendar invite and update Google Calendars. */
-function bookingChanged(id) {
+/**
+ * After bookings are made or change: email both people once, with a calendar invite holding
+ * every session (one or a whole recurring series), and refresh nothing else.
+ */
+function bookingChanged(idOrIds) {
+  const ids = [].concat(idOrIds);
   (async () => {
-    const b = await bookingForCal(id);
-    if (!b) return;
+    const list = (await Promise.all(ids.map((id) => bookingForCal(id)))).filter(Boolean);
+    if (!list.length) return;
+    const b = list[0];
     const invite = bookingInvite(b, APP_URL, fromAddress);
+    if (list.length > 1) {
+      // One invite with every session of the series
+      invite.content = buildIcs(list, b.client_id, APP_URL, { method: invite.method, organizerEmail: fromAddress });
+      invite.when = `${list.length} sessions, ${(REPEAT_LABEL[b.series_rule] || 'repeating').toLowerCase()}: ${list.map((x) => fmtDate(x.date)).join(', ')} at ${fmtMin(b.start_min)}`;
+    }
     const templates = BOOKING_EMAIL[b.status] || {};
     for (const role of ['provider', 'client']) {
       const t = templates[role];
       if (!t) continue;
       const [subject, heading, intro, button] = t(b);
       sendMail({
-        to: b[`${role}_email`], subject, invite,
+        to: b[`${role}_email`], subject: list.length > 1 ? `${subject} (${list.length} sessions)` : subject, invite,
         ...layout({
           heading, button, url: `${APP_URL}/bookings`,
           intro: `${intro} ${b.skill_title}: ${invite.when}, ${MODE_LABEL[b.mode].toLowerCase()}.`,
@@ -788,6 +798,38 @@ function bookingChanged(id) {
   })().catch((e) => console.error('Booking follow-up failed:', e.message));
 }
 
+// How often a booking repeats: one time, every week, or every 2 weeks (2 to 12 sessions)
+const REPEAT_STEP = { weekly: 7, biweekly: 14 };
+const REPEAT_LABEL = { weekly: 'Weekly', biweekly: 'Every 2 weeks' };
+const MAX_SERIES = 12;
+
+/** The dates of a series and whether each one is free at that time. */
+async function seriesDates(providerId, firstDate, start, duration, repeat, count) {
+  const step = REPEAT_STEP[repeat];
+  const n = step ? Math.min(Math.max(Number(count) || 1, 2), MAX_SERIES) : 1;
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const date = k ? addDays(firstDate, k * step) : firstDate;
+    const slot = (await computeSlots(providerId, date, duration)).find((s) => s.start === start);
+    out.push({
+      date, label: fmtDate(date), free: !!slot?.free,
+      reason: slot ? (slot.free ? '' : 'Already booked') : date > addDays(todayStr(), BOOKING_WINDOW_DAYS) ? 'Too far ahead' : 'Not working then',
+    });
+  }
+  return out;
+}
+
+// Preview for the booking form: which dates of a repeating booking are free
+app.get('/api/members/:id/series', async (req, res) => {
+  const id = idParam(req.params.id);
+  const skill = await one('SELECT duration FROM skills WHERE id = ? AND user_id = ? AND active = 1', Number(req.query.skillId), id);
+  if (!skill) fail(404, 'Session not found');
+  const date = String(req.query.date || '');
+  if (!isValidDate(date)) fail(400, 'Invalid date');
+  const repeat = REPEAT_STEP[req.query.repeat] ? String(req.query.repeat) : 'once';
+  res.json({ dates: await seriesDates(id, date, Number(req.query.start), skill.duration, repeat, req.query.count) });
+});
+
 app.post('/api/bookings', auth, async (req, res) => {
   const b = req.body || {};
   const skill = await one('SELECT * FROM skills WHERE id = ? AND active = 1', Number(b.skillId));
@@ -796,9 +838,6 @@ app.post('/api/bookings', auth, async (req, res) => {
   const date = String(b.date || '');
   if (!isValidDate(date)) fail(400, 'Please pick a date');
   const start = Number(b.start);
-  const slot = (await computeSlots(skill.user_id, date, skill.duration)).find((s) => s.start === start);
-  if (!slot) fail(400, 'That time is not available. Please pick another slot.');
-  if (!slot.free) fail(409, 'Someone just booked that slot. Please pick another time.');
   let mode = skill.mode;
   if (mode === 'both') {
     mode = b.mode;
@@ -806,26 +845,49 @@ app.post('/api/bookings', auth, async (req, res) => {
   }
   const note = text(b.note, 500, { label: 'Note' });
   const end = start + skill.duration;
+  const repeat = REPEAT_STEP[b.repeat] ? String(b.repeat) : 'once';
+
+  const dates = await seriesDates(skill.user_id, date, start, skill.duration, repeat, b.count);
+  if (!dates[0].free) fail(dates[0].reason === 'Already booked' ? 409 : 400,
+    dates[0].reason === 'Already booked' ? 'Someone just booked that slot. Please pick another time.' : 'That time is not available. Please pick another slot.');
+  const wanted = dates.filter((d) => d.free).map((d) => d.date);
+  const seriesId = repeat === 'once' ? null : crypto.randomBytes(6).toString('base64url');
 
   // Check again inside a transaction, so two people can't grab the same slot at the same moment.
-  const r = await tx(async (q) => {
+  const { ids, skipped } = await tx(async (q) => {
     if (dialect === 'mysql') await q.one('SELECT id FROM users WHERE id = ? FOR UPDATE', skill.user_id); // one booking at a time per practitioner
-    const clash = await q.one(`SELECT id FROM bookings WHERE provider_id = ? AND date = ? AND status IN ('pending', 'confirmed')
-                              AND start_min < ? AND end_min > ?`, skill.user_id, date, end, start);
-    if (clash) fail(409, 'Someone just booked that slot. Please pick another time.');
-    return q.run(`INSERT INTO bookings (skill_id, provider_id, client_id, date, start_min, end_min, mode, price, note)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      skill.id, skill.user_id, req.uid, date, start, end, mode, skill.price, note);
+    const made = [];
+    const missed = [];
+    for (const d of wanted) {
+      const clash = await q.one(`SELECT id FROM bookings WHERE provider_id = ? AND date = ? AND status IN ('pending', 'confirmed')
+                                AND start_min < ? AND end_min > ?`, skill.user_id, d, end, start);
+      if (clash) {
+        if (d === date) fail(409, 'Someone just booked that slot. Please pick another time.');
+        missed.push(d);
+        continue;
+      }
+      const r = await q.run(`INSERT INTO bookings (skill_id, provider_id, client_id, date, start_min, end_min, mode, price, note, series_id, series_rule)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        skill.id, skill.user_id, req.uid, d, start, end, mode, skill.price, note, seriesId, seriesId ? repeat : null);
+      made.push(r.insertId);
+    }
+    return { ids: made, skipped: [...dates.filter((x) => !x.free).map((x) => x.date), ...missed] };
   });
 
+  const howOften = seriesId
+    ? `${REPEAT_LABEL[repeat]} × ${ids.length}, from ${fmtDate(date)} at ${fmtMin(start)}`
+    : `${fmtDate(date)} at ${fmtMin(start)}`;
   await sendMessage(req.uid, skill.user_id,
-    `Booking request: ${skill.title}\n${fmtDate(date)} at ${fmtMin(start)} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${skill.price.toLocaleString('en-IN')}` +
+    `Booking request: ${skill.title}\n${howOften} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${skill.price.toLocaleString('en-IN')}${seriesId ? ' each' : ''}` +
     (note ? `\n“${note}”` : ''), 'booking');
-  io.to(`u${skill.user_id}`).emit('booking', { id: r.insertId, type: 'new' });
-  bookingChanged(r.insertId); // calendar invites + Google Calendar, in the background
+  io.to(`u${skill.user_id}`).emit('booking', { id: ids[0], type: 'new' });
+  bookingChanged(ids); // one email (with every date in the calendar invite) for the whole series
 
-  const booking = await bookingForCal(r.insertId);
-  res.status(201).json({ booking: { ...shapeBooking(booking, req.uid) } });
+  const booking = await bookingForCal(ids[0]);
+  res.status(201).json({
+    booking: { ...shapeBooking(booking, req.uid) },
+    series: seriesId ? { id: seriesId, repeat, count: ids.length, skipped: skipped.map((d) => ({ date: d, label: fmtDate(d) })) } : null,
+  });
 });
 
 app.get('/api/bookings', auth, async (req, res) => {
@@ -853,27 +915,36 @@ app.post('/api/bookings/:id/status', auth, async (req, res) => {
   const bk = await one('SELECT b.*, s.title FROM bookings b JOIN skills s ON s.id = b.skill_id WHERE b.id = ?', id);
   if (!bk || (bk.provider_id !== req.uid && bk.client_id !== req.uid)) fail(404, 'Booking not found');
   const isProvider = bk.provider_id === req.uid;
-  const past = isPast(bk.date, bk.end_min);
+  const canChange = (x) => !isPast(x.date, x.end_min) && (
+    (isProvider && x.status === 'pending' && ['confirmed', 'declined'].includes(status)) ||
+    (status === 'cancelled' && ['pending', 'confirmed'].includes(x.status)));
+  if (!canChange(bk)) fail(400, 'This booking can no longer be changed');
 
-  const allowed =
-    (isProvider && bk.status === 'pending' && ['confirmed', 'declined'].includes(status) && !past) ||
-    (status === 'cancelled' && ['pending', 'confirmed'].includes(bk.status) && !past);
-  if (!allowed) fail(400, 'This booking can no longer be changed');
-
-  // Only change it if nobody else changed it first (e.g. a cancel and an accept at the same moment)
-  const upd = await run('UPDATE bookings SET status = ? WHERE id = ? AND status = ?', status, id, bk.status);
-  if (!upd.changes) fail(409, 'This booking was just changed. Please refresh.');
+  // "all": every upcoming session of the same recurring booking that can still be changed this way
+  const targets = req.body?.all && bk.series_id
+    ? (await all('SELECT * FROM bookings WHERE series_id = ? ORDER BY date, start_min', bk.series_id)).filter(canChange)
+    : [bk];
+  const changed = [];
+  for (const t of targets) {
+    // Only change it if nobody else changed it first (e.g. a cancel and an accept at the same moment)
+    const upd = await run('UPDATE bookings SET status = ? WHERE id = ? AND status = ?', status, t.id, t.status);
+    if (upd.changes) changed.push(t);
+  }
+  if (!changed.length) fail(409, 'This booking was just changed. Please refresh.');
   const other = isProvider ? bk.client_id : bk.provider_id;
-  const when = `${fmtDate(bk.date)} at ${fmtMin(bk.start_min)}`;
+  const first = changed[0];
+  const when = changed.length > 1
+    ? `${changed.length} sessions (${REPEAT_LABEL[bk.series_rule] || 'repeating'}) from ${fmtDate(first.date)} at ${fmtMin(first.start_min)}`
+    : `${fmtDate(first.date)} at ${fmtMin(first.start_min)}`;
   const msg = {
-    confirmed: `Booking confirmed: ${bk.title} on ${when}. See you then!`,
-    declined: `Booking declined: ${bk.title} on ${when}. Feel free to pick another time.`,
-    cancelled: `Booking cancelled: ${bk.title} on ${when}.`,
+    confirmed: `Booking confirmed: ${bk.title}, ${when}. See you then!`,
+    declined: `Booking declined: ${bk.title}, ${when}. Feel free to pick another time.`,
+    cancelled: `Booking cancelled: ${bk.title}, ${when}.`,
   }[status];
   await sendMessage(req.uid, other, msg, 'booking');
-  io.to(`u${other}`).to(`u${req.uid}`).emit('booking', { id, type: status });
-  bookingChanged(id);
-  res.json({ ok: true });
+  for (const c of changed) io.to(`u${other}`).to(`u${req.uid}`).emit('booking', { id: c.id, type: status });
+  bookingChanged(changed.map((c) => c.id));
+  res.json({ ok: true, changed: changed.length });
 });
 
 app.post('/api/bookings/:id/review', auth, async (req, res) => {

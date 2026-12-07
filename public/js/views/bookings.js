@@ -19,6 +19,14 @@ export async function bookings(el, { params, signal }) {
     const upcoming = list.filter((b) => !b.past && ['pending', 'confirmed'].includes(b.status));
     const past = list.filter((b) => b.past || !['pending', 'confirmed'].includes(b.status)).reverse();
 
+    const series = new Map();
+    for (const b of [...list].sort((x, y) => (x.date + String(x.start_min).padStart(4, '0')).localeCompare(y.date + String(y.start_min).padStart(4, '0')))) {
+      if (!b.series_id) continue;
+      if (!series.has(b.series_id)) series.set(b.series_id, []);
+      series.get(b.series_id).push(b);
+    }
+    const fx = (b) => fixture(b, tab, series.get(b.series_id));
+
     el.innerHTML = `
     ${pageBand('Your schedule', 'My <em>bookings</em>')}
     <div class="container">
@@ -29,12 +37,12 @@ export async function bookings(el, { params, signal }) {
 
       <div class="fx-group">
         <h2>Upcoming <small>${upcoming.length}</small></h2>
-        ${upcoming.length ? upcoming.map((b) => fixture(b, tab)).join('') : `<div class="empty">${icon('inbox', 44)}
+        ${upcoming.length ? upcoming.map(fx).join('') : `<div class="empty">${icon('inbox', 44)}
           <h3>${tab === 'requests' ? 'No upcoming bookings' : 'Nothing booked yet'}</h3>
           <p class="muted">${tab === 'requests' ? 'Share your profile so people can find you.' : 'Find a pro and book your first hour.'}</p>
           <a class="btn btn-primary" href="${tab === 'requests' ? `/member/${state.me.id}` : '/explore'}">${tab === 'requests' ? 'View my profile' : 'Explore members'}</a></div>`}
       </div>
-      ${past.length ? `<div class="fx-group past"><h2>Past & closed <small>${past.length}</small></h2>${past.map((b) => fixture(b, tab)).join('')}</div>` : ''}
+      ${past.length ? `<div class="fx-group past"><h2>Past & closed <small>${past.length}</small></h2>${past.map(fx).join('')}</div>` : ''}
     </div>`;
 
     el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
@@ -45,15 +53,19 @@ export async function bookings(el, { params, signal }) {
 
     el.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', async () => {
       const status = b.dataset.status;
+      const all = b.dataset.all === '1';
       if (status !== 'confirmed') {
-        const ok = await confirmModal(status === 'declined' ? 'Decline this request?' : 'Cancel this booking?',
-          "We'll let the other person know in your chat.", { okText: status === 'declined' ? 'Yes, decline' : 'Yes, cancel', danger: true });
+        const ok = await confirmModal(
+          status === 'declined' ? (all ? 'Decline all these sessions?' : 'Decline this request?') : (all ? 'Cancel all upcoming sessions?' : 'Cancel this session?'),
+          all ? 'Every upcoming session in this series will be changed. We\'ll let the other person know in your chat.' : "We'll let the other person know in your chat.",
+          { okText: status === 'declined' ? 'Yes, decline' : 'Yes, cancel', danger: true });
         if (!ok) return;
       }
       busy(b, true, '');
       try {
-        await api(`/bookings/${b.dataset.id}/status`, { method: 'POST', body: { status } });
-        toast(status === 'confirmed' ? 'Booking confirmed' : status === 'declined' ? 'Request declined' : 'Booking cancelled', 'ok');
+        const r = await api(`/bookings/${b.dataset.id}/status`, { method: 'POST', body: { status, all } });
+        const n = r.changed > 1 ? `${r.changed} sessions` : '';
+        toast(status === 'confirmed' ? `${n || 'Booking'} confirmed` : status === 'declined' ? `${n || 'Request'} declined` : `${n || 'Booking'} cancelled`, 'ok');
         refreshCounts();
         render();
       } catch (err) { busy(b, false); toast(err.message, 'bad'); }
@@ -68,7 +80,7 @@ export async function bookings(el, { params, signal }) {
   await render();
 }
 
-function fixture(b, tab) {
+function fixture(b, tab, seriesList) {
   const other = tab === 'requests'
     ? { id: b.client_id, name: b.client_name }
     : { id: b.provider_id, name: b.provider_name };
@@ -78,13 +90,24 @@ function fixture(b, tab) {
     b.status === 'pending' && b.past ? ['cancelled', 'Expired'] :
     [b.status, { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' }[b.status]];
 
+  // Part of a recurring booking: how many other upcoming sessions could change together
+  const open = (seriesList || []).filter((x) => !x.past && ['pending', 'confirmed'].includes(x.status));
+  const openPending = open.filter((x) => x.status === 'pending');
+  const seriesLabel = seriesList && seriesList.length > 1
+    ? `<span class="series-tag">${icon('calendar', 13)} ${b.series_rule === 'biweekly' ? 'Every 2 weeks' : 'Weekly'} · ${seriesList.indexOf(seriesList.find((x) => x.id === b.id)) + 1} of ${seriesList.length}</span>` : '';
+
   const actions = [];
   if (!b.past) {
     if (tab === 'requests' && b.status === 'pending') {
-      actions.push(`<button class="btn btn-sm btn-primary" data-status="confirmed" data-id="${b.id}">${icon('check', 16)} Accept</button>`);
-      actions.push(`<button class="btn btn-sm btn-danger" data-status="declined" data-id="${b.id}">Decline</button>`);
+      if (openPending.length > 1 && openPending[0].id === b.id) {
+        actions.push(`<button class="btn btn-sm btn-primary" data-status="confirmed" data-all="1" data-id="${b.id}">${icon('check', 16)} Accept all ${openPending.length}</button>`);
+        actions.push(`<button class="btn btn-sm btn-danger" data-status="declined" data-all="1" data-id="${b.id}">Decline all</button>`);
+      }
+      actions.push(`<button class="btn btn-sm ${openPending.length > 1 && openPending[0].id === b.id ? '' : 'btn-primary'}" data-status="confirmed" data-id="${b.id}">${icon('check', 16)} Accept${openPending.length > 1 ? ' this one' : ''}</button>`);
+      actions.push(`<button class="btn btn-sm btn-danger" data-status="declined" data-id="${b.id}">Decline${openPending.length > 1 ? ' this one' : ''}</button>`);
     } else if (['pending', 'confirmed'].includes(b.status)) {
-      actions.push(`<button class="btn btn-sm btn-danger" data-status="cancelled" data-id="${b.id}">Cancel</button>`);
+      actions.push(`<button class="btn btn-sm btn-danger" data-status="cancelled" data-id="${b.id}">Cancel${open.length > 1 ? ' this one' : ''}</button>`);
+      if (open.length > 1 && open[0].id === b.id) actions.push(`<button class="btn btn-sm btn-danger" data-status="cancelled" data-all="1" data-id="${b.id}">Cancel all upcoming</button>`);
     }
   }
   if (tab === 'mine' && b.past && b.status === 'confirmed') {
@@ -101,7 +124,7 @@ function fixture(b, tab) {
     <div class="fx-date"><small>${d.toLocaleDateString('en-IN', { weekday: 'short' })}</small><b>${String(d.getDate()).padStart(2, '0')}</b><small>${d.toLocaleDateString('en-IN', { month: 'short' })}</small></div>
     <div class="fx-time"><b>${h}</b><small>${ap}</small></div>
     <div class="fx-main">
-      <span class="status ${cls}">${label}</span>
+      <span class="status ${cls}">${label}</span>${seriesLabel}
       <h3>${esc(b.skill_title)}</h3>
       <div class="fx-meta">
         <span>${icon(tab === 'requests' ? 'user' : b.category, 15)} ${tab === 'requests' ? 'Client' : esc(cat(b.category).name)}: <a href="/member/${other.id}">${esc(other.name)}</a></span>

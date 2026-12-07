@@ -123,6 +123,19 @@ export async function profile(el, { match, params, signal }) {
             <p class="label"><b>03</b> Time</p>
             <div class="slot-grid" id="slots"></div>
             <div id="mode-wrap"></div>
+            <div id="repeat-wrap" hidden>
+              <p class="label"><b>05</b> How often?</p>
+              <div class="seg repeat-seg" role="group" aria-label="How often">
+                <button type="button" data-repeat="once" class="active" aria-pressed="true">One time</button>
+                <button type="button" data-repeat="weekly" aria-pressed="false">Weekly</button>
+                <button type="button" data-repeat="biweekly" aria-pressed="false">Every 2 weeks</button>
+              </div>
+              <div id="repeat-more" hidden>
+                <label class="field repeat-count"><span>Number of sessions</span>
+                  <select id="repeat-count">${[2, 3, 4, 5, 6, 8, 10, 12].map((n) => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} sessions</option>`).join('')}</select></label>
+                <ul class="series-dates" id="series-dates" aria-live="polite"></ul>
+              </div>
+            </div>
             <label class="field"><span>Note for ${first} <small>(optional)</small></span>
               <textarea id="note" maxlength="500" placeholder="First time? Any injuries? Anything they should know." style="min-height:80px"></textarea></label>
             <div class="summary" id="summary" hidden></div>
@@ -176,7 +189,7 @@ export async function profile(el, { match, params, signal }) {
 }
 
 function setupBooking(el, m, params) {
-  const sel = { skillId: m.skills[0].id, date: null, start: null, mode: null };
+  const sel = { skillId: m.skills[0].id, date: null, start: null, mode: null, repeat: 'once', count: 4, freeDates: [] };
   const today = state.meta.today;
   const workDays = new Set(m.availability.map((a) => a.weekday));
   const skill = () => m.skills.find((s) => s.id === sel.skillId);
@@ -194,6 +207,9 @@ function setupBooking(el, m, params) {
   const slotsEl = $('#slots', el);
   const modeWrap = $('#mode-wrap', el);
   const btn = $('#book-btn', el);
+  const repeatWrap = $('#repeat-wrap', el);
+  const repeatMore = $('#repeat-more', el);
+  const datesList = $('#series-dates', el);
   const summary = $('#summary', el);
 
   function renderSummary() {
@@ -212,18 +228,52 @@ function setupBooking(el, m, params) {
       sel.mode = s.mode;
     }
     const picked = sel.date && sel.start !== null;
-    const ready = picked && sel.mode;
+    const repeating = sel.repeat !== 'once';
+    const sessions = repeating ? sel.freeDates.length : 1;
+    const ready = picked && sel.mode && sessions > 0;
+    repeatWrap.hidden = !picked;
+    repeatWrap.querySelector('.label b').textContent = modeWrap.innerHTML ? '05' : '04'; // step number follows the Format step
     btn.disabled = !ready;
-    btn.innerHTML = ready ? `Request booking ${icon('arrowRight', 20, 'ic-go')}` : picked ? 'Choose online or in person' : 'Choose a time';
+    btn.innerHTML = ready
+      ? `${repeating ? `Request ${sessions} sessions` : 'Request booking'} ${icon('arrowRight', 20, 'ic-go')}`
+      : picked ? (sel.mode ? 'Checking dates…' : 'Choose online or in person') : 'Choose a time';
     summary.hidden = !picked;
     if (picked) {
+      const day = fmtDate(sel.date, { weekday: 'long' });
       summary.innerHTML = `
         <div><span>${esc(s.title)}</span><span>${s.duration} min</span></div>
-        <div><span>${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${fmtMin(sel.start)}</span></div>
+        <div><span>${repeating ? `${sel.repeat === 'weekly' ? 'Every' : 'Every other'} ${day}, from ${fmtDate(sel.date, { day: 'numeric', month: 'short' })}` : fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${fmtMin(sel.start)}</span></div>
         ${sel.mode ? `<div><span>${MODE_TEXT[sel.mode]}</span><span></span></div>` : ''}
-        <div class="total"><span>Total</span><span>${money(s.price)}</span></div>`;
+        ${repeating ? `<div><span>${sessions} sessions × ${money(s.price)}</span><span></span></div>` : ''}
+        <div class="total"><span>Total</span><span>${money(s.price * sessions)}</span></div>`;
     }
   }
+
+  // Which dates of a repeating booking are free
+  let seriesSeq = 0;
+  async function loadSeries() {
+    const mine = ++seriesSeq;
+    sel.freeDates = [];
+    if (sel.repeat === 'once' || !sel.date || sel.start === null) { datesList.innerHTML = ''; renderSummary(); return; }
+    datesList.innerHTML = '<li class="muted">Checking dates…</li>';
+    renderSummary();
+    try {
+      const { dates } = await api(`/members/${m.id}/series?skillId=${sel.skillId}&date=${sel.date}&start=${sel.start}&repeat=${sel.repeat}&count=${sel.count}`);
+      if (mine !== seriesSeq) return;
+      sel.freeDates = dates.filter((d) => d.free).map((d) => d.date);
+      datesList.innerHTML = dates.map((d) => `<li class="${d.free ? 'ok' : 'no'}">${icon(d.free ? 'check' : 'x', 15)} <span>${esc(d.label)}</span>${d.free ? '' : `<small>${esc(d.reason)}, skipped</small>`}</li>`).join('');
+    } catch (e) {
+      if (mine === seriesSeq) datesList.innerHTML = `<li class="no">${esc(e.message)}</li>`;
+    }
+    renderSummary();
+  }
+  repeatWrap.querySelectorAll('[data-repeat]').forEach((b) => b.addEventListener('click', () => {
+    sel.repeat = b.dataset.repeat;
+    repeatWrap.querySelectorAll('[data-repeat]').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    repeatMore.hidden = sel.repeat === 'once';
+    loadSeries();
+  }));
+  $('#repeat-count', el).addEventListener('change', (e) => { sel.count = Number(e.target.value); loadSeries(); });
 
   async function loadSlots() {
     sel.start = null;
@@ -248,6 +298,7 @@ function setupBooking(el, m, params) {
     sel.start = Number(b.dataset.start);
     slotsEl.querySelectorAll('.slot-btn').forEach((x) => x.classList.toggle('active', x === b));
     renderSummary();
+    loadSeries();
   });
   el.querySelectorAll('input[name=skill]').forEach((r) => r.addEventListener('change', () => {
     sel.skillId = Number(r.value);
@@ -266,12 +317,15 @@ function setupBooking(el, m, params) {
     if (me.id === m.id) return toast("You can't book yourself");
     busy(btn, true, 'Sending request');
     try {
-      const { booking } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value } });
+      const { booking, series } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value, repeat: sel.repeat, count: sel.count } });
       const s = skill();
       const modal = openModal(`<div class="success">
         <span class="tick">${icon('check', 40)}</span>
         <h2>Request sent</h2>
-        <p><b>${esc(s.title)}</b> with ${esc(m.name)}<br>${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })} at ${fmtMin(sel.start)}</p>
+        <p><b>${esc(s.title)}</b> with ${esc(m.name)}<br>${series
+          ? `${series.count} sessions, ${series.repeat === 'weekly' ? 'every' : 'every other'} ${fmtDate(sel.date, { weekday: 'long' })} at ${fmtMin(sel.start)}, from ${fmtDate(sel.date, { day: 'numeric', month: 'long' })}`
+          : `${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })} at ${fmtMin(sel.start)}`}</p>
+        ${series?.skipped?.length ? `<p class="muted small">Skipped because they weren't free: ${series.skipped.map((d) => esc(d.label)).join(', ')}</p>` : ''}
         <p class="muted">${first} will confirm shortly. The time is held for you and we've emailed you a calendar invite.</p>
         <div class="success-actions">
           <button class="btn btn-primary" id="ok-cal">${icon('calendarPlus', 18)} Add to calendar</button>

@@ -943,3 +943,15 @@ svg.ic { flex-shrink: 0; }
 .more-link { color: var(--blue-text); text-decoration: none; font-weight: 600; display: inline-flex; align-items: flex-start; gap: .4rem; }
 .more-link:hover { text-decoration: underline; }
 .more-link .ic { margin-top: .2em; }
+
+/* recurring bookings */
+.repeat-seg { display: flex; margin-bottom: .9rem; }
+.repeat-seg button { flex: 1; justify-content: center; }
+.repeat-count { margin-bottom: .6rem; }
+.series-dates { list-style: none; padding: 0; margin: 0 0 1.2rem; display: grid; gap: .3rem; }
+.series-dates li { display: flex; align-items: center; gap: .45rem; font-size: .92rem; padding: .35rem .6rem; border-radius: 10px; background: var(--bg-2); }
+.series-dates li.ok .ic { color: #1f7a32; }
+.series-dates li.no { color: var(--muted); text-decoration: line-through; }
+.series-dates li.no .ic { color: var(--bad); }
+.series-dates li small { margin-left: auto; text-decoration: none; font-size: .8rem; }
+.series-tag { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; font-weight: 700; padding: .2rem .6rem; border-radius: 999px; background: var(--blue-soft, #e8eeff); color: var(--blue-text); margin-left: .35rem; vertical-align: 1px; }

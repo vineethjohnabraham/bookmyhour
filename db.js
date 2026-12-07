@@ -87,6 +87,9 @@ async function mysqlImpl() {
       const cols = await pool.query(
         'SELECT TABLE_NAME AS t, COLUMN_NAME AS c, DATA_TYPE AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()');
       const has = new Map(cols[0].map((r) => [`${r.t}.${r.c}`, r.d]));
+      if (!has.has('bookings.series_id')) {
+        await pool.query('ALTER TABLE bookings ADD COLUMN series_id VARCHAR(16) NULL, ADD COLUMN series_rule VARCHAR(12) NULL, ADD KEY idx_bookings_series (series_id)');
+      }
       if (!has.has('users.lat')) {
         await pool.query('ALTER TABLE users ADD COLUMN lat DOUBLE NULL, ADD COLUMN lng DOUBLE NULL');
       }
@@ -167,6 +170,8 @@ async function sqliteImpl() {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle) WHERE handle IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
       if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
+      if (!cols('bookings').includes('series_id')) db.exec('ALTER TABLE bookings ADD COLUMN series_id TEXT; ALTER TABLE bookings ADD COLUMN series_rule TEXT;');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_bookings_series ON bookings(series_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
       db.exec("UPDATE sessions SET user_id = json_extract(sess, '$.userId') WHERE user_id IS NULL");
     },
@@ -238,6 +243,8 @@ const SQLITE_SCHEMA = `
     price       INTEGER NOT NULL DEFAULT 0,
     note        TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL DEFAULT 'pending',
+    series_id   TEXT,
+    series_rule TEXT,
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS reviews (

@@ -71,11 +71,14 @@ CREATE TABLE IF NOT EXISTS bookings (
   price       INT UNSIGNED NOT NULL DEFAULT 0,
   note        VARCHAR(500) NOT NULL DEFAULT '',
   status      VARCHAR(16)  NOT NULL DEFAULT 'pending', -- pending | confirmed | declined | cancelled
+  series_id   VARCHAR(16)  NULL,                    -- same value for every session of a recurring booking
+  series_rule VARCHAR(12)  NULL,                    -- weekly | biweekly
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_bookings_prov (provider_id, date),
   KEY idx_bookings_client (client_id),
   KEY idx_bookings_skill (skill_id),
+  KEY idx_bookings_series (series_id),
   CONSTRAINT fk_bookings_skill    FOREIGN KEY (skill_id)    REFERENCES skills(id),
   CONSTRAINT fk_bookings_provider FOREIGN KEY (provider_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_bookings_client   FOREIGN KEY (client_id)   REFERENCES users(id) ON DELETE CASCADE
