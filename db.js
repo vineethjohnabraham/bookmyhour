@@ -87,6 +87,9 @@ async function mysqlImpl() {
       const cols = await pool.query(
         'SELECT TABLE_NAME AS t, COLUMN_NAME AS c, DATA_TYPE AS d FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()');
       const has = new Map(cols[0].map((r) => [`${r.t}.${r.c}`, r.d]));
+      if (!has.has('users.is_demo')) {
+        await pool.query('ALTER TABLE users ADD COLUMN is_demo TINYINT(1) NOT NULL DEFAULT 0');
+      }
       if (!has.has('sessions.user_id')) {
         await pool.query('ALTER TABLE sessions ADD COLUMN user_id INT UNSIGNED NULL, ADD KEY idx_sessions_user (user_id)');
       }
@@ -151,6 +154,7 @@ async function sqliteImpl() {
         db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0; UPDATE users SET email_verified = 1;');
       }
       if (!userCols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+      if (!userCols.includes('is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
       if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
       db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
@@ -188,6 +192,7 @@ const SQLITE_SCHEMA = `
     email_verified INTEGER NOT NULL DEFAULT 0,
     google_sub    TEXT,
     is_provider   INTEGER NOT NULL DEFAULT 0,
+    is_demo       INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS skills (

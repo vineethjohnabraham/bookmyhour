@@ -107,6 +107,15 @@ Test it: on the site use **Log in → Forgot password?** with your own email. Th
 - [ ] On a booking, **Add to calendar → Google Calendar** opens Google Calendar with the event filled in.
 - [ ] Open https://bookmytime.in/sitemap.xml and submit it in [Google Search Console](https://search.google.com/search-console).
 
+## Admin page
+
+Open **https://bookmyhour.in/admin** while logged in with the email in `ADMIN_EMAIL`. That account must have its email confirmed. If you don't have an account with that email yet, use **Join free** and confirm the email first.
+
+- **Overview:** members, practitioners, bookings by status, messages, reviews and top localities.
+- **People:** search everyone. Use **Edit** to change any profile, **Password** to set a new one or email a reset link, **Log in as** to see the site as that person and answer their bookings and messages (use **Back to admin** at the top to return), and the bin icon to delete an account.
+- **Bookings:** every booking with practitioner and client, with **Cancel** for open bookings.
+- **Sample practitioners:** creates 100 practitioners across north Bengaluru. Their emails are `dummy+001@bookmyhour.in` … `dummy+100@bookmyhour.in`, which all deliver to the **dummy@bookmyhour.in** mailbox, so create that mailbox in cPanel → Email Accounts. You type their shared password on that page; it is not stored in the code. **Delete all sample accounts** removes them in one go.
+
 ## Updating the site later
 
 1. In File Manager open the `bookmyhour` folder, **Upload** the new zip there, then right-click it → **Extract** into `/home/<user>/bookmyhour`. The zip has the files at the top level, so they land directly in that folder and replace the old ones. Your `.env`, `data/` and the database are not in the zip, so they stay as they are.

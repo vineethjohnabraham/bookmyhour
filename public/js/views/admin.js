@@ -1,0 +1,279 @@
+// Admin page: overview numbers, everyone's accounts, all bookings, sample practitioners.
+import { api } from '../api.js';
+import { state, setMe } from '../state.js';
+import { $, esc, icon, avatar, money, fmtMin, fmtDate, openModal, confirmModal, toast, busy, pageBand, needLogin, navigate, cat } from '../ui.js';
+
+const STATUS = { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
+
+export async function adminPage(el, { params }) {
+  if (!state.me) return needLogin(el, 'Log in to open the admin page');
+  if (!state.me.is_admin) {
+    el.innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem">${icon('lock', 44)}
+      <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
+    return;
+  }
+  const tab = ['overview', 'people', 'bookings', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  el.innerHTML = `
+    ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
+    <div class="container">
+      <div class="seg admin-tabs" role="tablist">
+        ${[['overview', 'Overview'], ['people', 'People'], ['bookings', 'Bookings'], ['samples', 'Sample practitioners']]
+          .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}</button>`).join('')}
+      </div>
+      <div id="admin-body" class="admin-body"></div>
+    </div>`;
+  el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
+  const body = $('#admin-body', el);
+  await ({ overview, people, bookings, samples })[tab](body);
+}
+
+// ---------------------------------------------------------------- overview
+async function overview(body) {
+  const s = await api('/admin/stats');
+  const tile = (n, label, sub = '') => `<div class="a-tile"><b>${Number(n).toLocaleString('en-IN')}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  body.innerHTML = `
+    <h2 class="a-h">People</h2>
+    <div class="a-tiles">
+      ${tile(s.users.total, 'Members', `${s.users.newThisWeek} new this week`)}
+      ${tile(s.users.practitioners, 'Practitioners', `${s.sessions} sessions listed`)}
+      ${tile(s.users.verified, 'Emails confirmed')}
+      ${tile(s.users.demo, 'Sample accounts')}
+    </div>
+    <h2 class="a-h">Bookings</h2>
+    <div class="a-tiles">
+      ${tile(s.bookings.total, 'All bookings', `${s.bookings.newThisWeek} new this week`)}
+      ${tile(s.bookings.pending, 'Awaiting reply')}
+      ${tile(s.bookings.confirmed, 'Confirmed', `${s.bookings.upcoming} upcoming`)}
+      ${tile(s.bookings.declined + s.bookings.cancelled, 'Declined or cancelled')}
+    </div>
+    <h2 class="a-h">Activity</h2>
+    <div class="a-tiles">
+      ${tile(s.messages, 'Messages sent')}
+      ${tile(s.reviews, 'Reviews')}
+    </div>
+    ${s.topLocalities.length ? `<h2 class="a-h">Top localities</h2>
+      <div class="a-bars">${s.topLocalities.map((l) => `<div><span>${esc(l.locality)}</span><i style="--w:${Math.round((Number(l.n) / Number(s.topLocalities[0].n)) * 100)}%"></i><b>${l.n}</b></div>`).join('')}</div>` : ''}`;
+}
+
+// ---------------------------------------------------------------- people
+async function people(body) {
+  body.innerHTML = `
+    <div class="a-toolbar">
+      <input class="input" id="a-q" type="search" placeholder="Search name, email or locality" aria-label="Search people">
+      <select class="input" id="a-filter" aria-label="Show">
+        <option value="all">Everyone</option><option value="real">Real members</option>
+        <option value="demo">Sample accounts</option><option value="unverified">Email not confirmed</option>
+      </select>
+    </div>
+    <p class="muted small" id="a-count"></p>
+    <div id="a-list" class="a-list"></div>`;
+  const list = $('#a-list', body);
+  let timer;
+  const load = async () => {
+    const q = $('#a-q', body).value.trim();
+    const filter = $('#a-filter', body).value;
+    const { users } = await api(`/admin/users?q=${encodeURIComponent(q)}&filter=${filter}`);
+    $('#a-count', body).textContent = `${users.length}${users.length === 500 ? '+' : ''} ${users.length === 1 ? 'person' : 'people'}`;
+    list.innerHTML = users.length ? users.map((u) => `
+      <div class="a-row" data-id="${u.id}">
+        ${avatar(u, 'md')}
+        <div class="a-main">
+          <div><b>${esc(u.name)}</b>${u.is_admin ? '<span class="a-tag admin">Admin</span>' : ''}${u.is_demo ? '<span class="a-tag">Sample</span>' : ''}${u.email_verified ? '' : '<span class="a-tag warn">Not confirmed</span>'}</div>
+          <small>${esc(u.email)}</small>
+          <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : 'Member'} · ${u.booking_count} booking${u.booking_count === 1 ? '' : 's'} · joined ${new Date(u.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
+        </div>
+        <div class="a-actions">
+          <button class="btn btn-sm" data-act="edit">${icon('edit', 16)} Edit</button>
+          <button class="btn btn-sm" data-act="password">${icon('lock', 16)} Password</button>
+          ${u.id === state.me.id ? '' : `<button class="btn btn-sm" data-act="login-as">${icon('eye', 16)} Log in as</button>
+          <a class="btn btn-sm btn-ghost" href="/member/${u.id}" target="_blank" rel="noopener">Profile</a>
+          <button class="btn btn-sm btn-danger" data-act="delete" aria-label="Delete ${esc(u.name)}">${icon('trash', 16)}</button>`}
+        </div>
+      </div>`).join('') : '<p class="muted">Nobody matches.</p>';
+    list.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
+      const id = Number(b.closest('.a-row').dataset.id);
+      const u = users.find((x) => x.id === id);
+      ({ edit: editUser, password: passwordUser, 'login-as': loginAs, delete: deleteUser })[b.dataset.act](u, load, b);
+    }));
+  };
+  $('#a-q', body).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+  $('#a-filter', body).addEventListener('change', load);
+  await load();
+}
+
+async function editUser(u, reload) {
+  const { user } = await api(`/admin/users/${u.id}`);
+  const cities = state.meta.cities.map((c) => `<option ${c === user.city ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  const m = openModal(`
+    <h2>Edit ${esc(user.name)}</h2>
+    <form id="a-edit" novalidate>
+      <div class="form-error" hidden></div>
+      <div class="row">
+        <label class="field"><span>Name</span><input name="name" value="${esc(user.name)}" maxlength="60" required></label>
+        <label class="field"><span>Email</span><input name="email" type="email" value="${esc(user.email)}" maxlength="120" required></label>
+      </div>
+      <label class="field"><span>Tagline</span><input name="tagline" value="${esc(user.tagline)}" maxlength="120"></label>
+      <label class="field"><span>About</span><textarea name="bio" maxlength="1500">${esc(user.bio)}</textarea></label>
+      <div class="row">
+        <label class="field"><span>City</span><select name="city"><option value="">Choose…</option>${cities}</select></label>
+        <label class="field"><span>Locality</span><input name="locality" value="${esc(user.locality)}" maxlength="60"></label>
+      </div>
+      <label class="field"><span>Languages</span><input name="languages" value="${esc(user.languages)}" maxlength="100"></label>
+      <div class="toggle-grid" style="margin-bottom:1rem">
+        <label class="check"><input type="checkbox" name="is_provider" ${user.is_provider ? 'checked' : ''}> Offers sessions</label>
+        <label class="check"><input type="checkbox" name="email_verified" ${user.email_verified ? 'checked' : ''}> Email confirmed</label>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Save changes</button>
+    </form>
+    ${user.skills.length ? `<h3 class="a-sub">Sessions</h3><ul class="a-mini">${user.skills.map((s) => `<li>${esc(s.title)} <span class="muted">· ${esc(cat(s.category).name)} · ${money(s.price)} · ${s.duration} min</span></li>`).join('')}</ul>
+      <p class="muted small">To change sessions or hours, use <b>Log in as</b> and edit their profile.</p>` : ''}
+    ${user.bookings.length ? `<h3 class="a-sub">Recent bookings</h3><ul class="a-mini">${user.bookings.slice(0, 10).map((b) => `<li>${fmtDate(b.date)} ${fmtMin(b.start_min)} · ${esc(b.title)} · ${esc(b.provider_name)} ← ${esc(b.client_name)} <span class="status ${b.status}">${STATUS[b.status]}</span></li>`).join('')}</ul>` : ''}`, { wide: true });
+  const form = $('#a-edit', m.el);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    const f = Object.fromEntries(new FormData(form));
+    busy(btn, true, 'Saving');
+    try {
+      await api(`/admin/users/${u.id}`, { method: 'PUT', body: { ...f, is_provider: !!f.is_provider, email_verified: !!f.email_verified } });
+      m.close();
+      toast('Saved', 'ok');
+      reload();
+    } catch (err) {
+      const box = $('.form-error', form);
+      box.textContent = err.message;
+      box.hidden = false;
+      busy(btn, false);
+    }
+  });
+}
+
+function passwordUser(u) {
+  const m = openModal(`
+    <h2>Password for ${esc(u.name)}</h2>
+    <p class="muted">${esc(u.email)}</p>
+    <form id="a-pw" novalidate>
+      <div class="form-error" hidden></div>
+      <label class="field"><span>New password</span><input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters"></label>
+      <button class="btn btn-primary btn-block" type="submit">Set this password</button>
+    </form>
+    <div class="or-line"><span>or</span></div>
+    <button class="btn btn-block" id="a-send">${icon('message', 18)} Email them a reset link</button>
+    <p class="muted small" style="margin-top:.8rem">Setting a password logs them out on every device.</p>`);
+  const form = $('#a-pw', m.el);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    busy(btn, true, 'Saving');
+    try {
+      await api(`/admin/users/${u.id}/password`, { method: 'POST', body: { password: form.password.value } });
+      m.close();
+      toast(`New password set for ${u.name}`, 'ok');
+    } catch (err) {
+      const box = $('.form-error', form);
+      box.textContent = err.message;
+      box.hidden = false;
+      busy(btn, false);
+    }
+  });
+  $('#a-send', m.el).addEventListener('click', async (e) => {
+    busy(e.currentTarget, true, 'Sending');
+    await api(`/admin/users/${u.id}/password`, { method: 'POST', body: { sendLink: true } });
+    m.close();
+    toast(`Reset link sent to ${u.email}`, 'ok');
+  });
+}
+
+async function loginAs(u) {
+  if (!(await confirmModal(`Log in as ${u.name}?`, 'You will see the site exactly as they do and can answer their bookings and messages. Use "Back to admin" at the top to return.', { okText: 'Log in as them' }))) return;
+  const { user } = await api(`/admin/users/${u.id}/login-as`, { method: 'POST' });
+  user.acting_as = true;
+  setMe(user);
+  navigate(user.is_provider ? '/bookings?tab=requests' : '/bookings');
+}
+
+async function deleteUser(u, reload) {
+  if (!(await confirmModal(`Delete ${u.name}?`, `This permanently removes their account, sessions, bookings, messages and reviews. It cannot be undone.`, { okText: 'Delete for good', danger: true }))) return;
+  try {
+    await api(`/admin/users/${u.id}`, { method: 'DELETE' });
+    toast(`${u.name} deleted`);
+    reload();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+// ---------------------------------------------------------------- bookings
+async function bookings(body) {
+  body.innerHTML = `
+    <div class="a-toolbar">
+      <select class="input" id="a-status" aria-label="Status">
+        <option value="">All bookings</option>
+        ${Object.entries(STATUS).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}
+      </select>
+    </div>
+    <div id="a-blist" class="a-list"></div>`;
+  const list = $('#a-blist', body);
+  const load = async () => {
+    const { bookings: rows } = await api(`/admin/bookings?status=${$('#a-status', body).value}`);
+    list.innerHTML = rows.length ? rows.map((b) => `
+      <div class="a-row">
+        <div class="a-date"><b>${new Date(`${b.date}T00:00:00`).getDate()}</b><small>${new Date(`${b.date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })}</small></div>
+        <div class="a-main">
+          <div><b>${esc(b.title)}</b> <span class="status ${b.status}">${STATUS[b.status]}</span></div>
+          <small>${fmtDate(b.date)} · ${fmtMin(b.start_min)}–${fmtMin(b.end_min)} · ${b.mode === 'online' ? 'Online' : 'In person'} · ${money(b.price)}</small>
+          <small>Practitioner: <a href="/member/${b.provider_id}" target="_blank" rel="noopener">${esc(b.provider_name)}</a> · Client: <a href="/member/${b.client_id}" target="_blank" rel="noopener">${esc(b.client_name)}</a> (${esc(b.client_email)})</small>
+          ${b.note ? `<small>“${esc(b.note)}”</small>` : ''}
+        </div>
+        <div class="a-actions">${['pending', 'confirmed'].includes(b.status) ? `<button class="btn btn-sm btn-danger" data-cancel="${b.id}">Cancel</button>` : ''}</div>
+      </div>`).join('') : '<p class="muted">No bookings yet.</p>';
+    list.querySelectorAll('[data-cancel]').forEach((btn) => btn.addEventListener('click', async () => {
+      if (!(await confirmModal('Cancel this booking?', 'Both people get an email and the time is freed up.', { okText: 'Cancel booking', danger: true }))) return;
+      try { await api(`/admin/bookings/${btn.dataset.cancel}/cancel`, { method: 'POST' }); toast('Booking cancelled'); load(); } catch (err) { toast(err.message, 'bad'); }
+    }));
+  };
+  $('#a-status', body).addEventListener('change', load);
+  await load();
+}
+
+// ---------------------------------------------------------------- sample practitioners
+async function samples(body) {
+  const s = await api('/admin/stats');
+  body.innerHTML = `
+    <div class="panel a-samples">
+      <div class="panel-head"><h2>Sample practitioners</h2>${icon('users', 22)}</div>
+      <p>Create practitioners across north Bengaluru (Hennur, Hebbal, Indiranagar, Marathahalli, Devanahalli, Yelahanka, Thanisandra and more), each with real-looking sessions, prices and weekly hours, so visitors can browse and request them.</p>
+      <p class="muted small">Their emails are <b>dummy+001@…</b> to <b>dummy+100@…</b> on the address below, so every booking email for them lands in that one mailbox. They all use the password you type here. It is not saved anywhere except as a secure hash. You currently have <b>${s.users.demo}</b> sample accounts.</p>
+      <form id="a-demo" novalidate>
+        <div class="form-error" hidden></div>
+        <div class="row">
+          <label class="field"><span>Mailbox for their emails</span><input name="emailBase" type="email" value="dummy@bookmyhour.in" required></label>
+          <label class="field"><span>How many</span><input name="count" type="number" min="1" max="200" value="100"></label>
+        </div>
+        <label class="field"><span>Password for all of them</span><input name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" required></label>
+        <button class="btn btn-primary btn-block" type="submit">${icon('plus', 18)} Create sample practitioners</button>
+      </form>
+      <div class="or-line"><span>or</span></div>
+      <button class="btn btn-danger btn-block" id="a-demo-del" ${s.users.demo ? '' : 'disabled'}>${icon('trash', 18)} Delete all ${s.users.demo} sample accounts</button>
+    </div>`;
+  const form = $('#a-demo', body);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    const box = $('.form-error', form);
+    busy(btn, true, 'Creating, this takes a few seconds');
+    try {
+      const r = await api('/admin/demo', { method: 'POST', body: { emailBase: form.emailBase.value, password: form.password.value, count: Number(form.count.value) } });
+      toast(r.created ? `Created ${r.created} practitioners (${r.first} to ${r.last})` : 'They already exist, nothing new created', 'ok', 8000);
+      samples(body);
+    } catch (err) {
+      box.textContent = err.message;
+      box.hidden = false;
+      busy(btn, false);
+    }
+  });
+  $('#a-demo-del', body).addEventListener('click', async () => {
+    if (!(await confirmModal('Delete all sample accounts?', `This permanently removes ${s.users.demo} sample practitioners with their sessions, bookings and messages.`, { okText: 'Delete them', danger: true }))) return;
+    const r = await api('/admin/demo', { method: 'DELETE' });
+    toast(`Deleted ${r.deleted} sample accounts`);
+    samples(body);
+  });
+}

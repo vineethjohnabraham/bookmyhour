@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified TINYINT(1)    NOT NULL DEFAULT 0,
   google_sub     VARCHAR(64)   NULL,                 -- Google account id when linked
   is_provider    TINYINT(1)    NOT NULL DEFAULT 0,
+  is_demo        TINYINT(1)    NOT NULL DEFAULT 0,   -- sample account created from the admin page
   created_at     TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_email (email),

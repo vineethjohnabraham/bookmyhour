@@ -16,6 +16,7 @@ import { CATEGORIES, CATEGORY_IDS, CITIES, MODES, DURATIONS } from './constants.
 import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast } from './time.js';
 import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
+import { registerAdmin } from './admin.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress } from './mailer.js';
 import {
@@ -112,6 +113,7 @@ const getMe = async (id) => {
     const p = await one('SELECT email, email_verified FROM users WHERE id = ?', id);
     u.email = p.email;
     u.email_verified = !!p.email_verified;
+    u.is_admin = u.email_verified && ADMIN_EMAILS.map((e) => e.toLowerCase()).includes(String(p.email).toLowerCase());
   }
   return u;
 };
@@ -365,6 +367,7 @@ app.post('/api/auth/logout', async (req, res) => {
 app.get('/api/auth/me', async (req, res) => {
   const id = req.session.userId;
   const user = id ? await getMe(id) : null;
+  if (user && req.session.adminId) user.acting_as = true; // an admin is viewing the site as this person
   res.json({ user, counts: user ? await counts(id) : { unread: 0, pending: 0 } });
 });
 
@@ -850,6 +853,9 @@ if (DEV_MAIL) {
   });
 }
 
+// ---------- admin ----------
+registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, mailError, io, bookingChanged });
+
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {
   res.type('text/plain').send(`User-agent: *
@@ -857,6 +863,7 @@ Allow: /
 Disallow: /api/
 Disallow: /auth/
 Disallow: /cal/
+Disallow: /admin
 Disallow: /messages
 Disallow: /bookings
 Disallow: /profile
@@ -888,13 +895,13 @@ const INDEX_HTML = fs.readFileSync(path.join(import.meta.dirname, 'public', 'ind
 const OG_IMAGE = fs.existsSync(path.join(import.meta.dirname, 'public', 'img', 'og-image.png')); // add a 1200x630 image here for link previews
 const SITE_TITLE = 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
 const SITE_DESC = 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.';
-const PAGE_ROUTES = [/^\/$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/];
+const PAGE_ROUTES = [/^\/$/, /^\/admin$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/];
 
 /** Title, description, canonical address and readable fallback content for a page. */
 async function pageSeo(p, query) {
   const cat = CATEGORIES.find((c) => c.id === query.category);
   if (p === '/') return { title: SITE_TITLE, desc: SITE_DESC, canonical: '/', h1: 'bookmyhour.in: book an hour with trainers, mentors, healers, readers and teachers', bodyHtml: ABOUT_HTML, bodyClass: 'about-app' };
-  if (p === '/privacy') return { title: 'Privacy policy · bookmyhour.in', desc: 'How bookmyhour.in collects, uses and protects your information, including Google sign-in and Google Calendar data.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
+  if (p === '/privacy') return { title: 'Privacy policy · bookmyhour.in', desc: 'How bookmyhour.in collects, uses and protects your information.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
   if (p === '/terms') return { title: 'Terms of use · bookmyhour.in', desc: 'The terms for using bookmyhour.in to list, find and book sessions.', canonical: '/terms', h1: 'Terms of use', bodyHtml: TERMS_HTML };
   if (p === '/explore') {
     const city = CITIES.includes(query.city) ? query.city : '';

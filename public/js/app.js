@@ -1,4 +1,5 @@
-import { state, loadMe, loadMeta, refreshCounts } from './state.js';
+import { state, loadMe, loadMeta, refreshCounts, setMe } from './state.js';
+import { api } from './api.js';
 import { $, esc, avatar, icon, toast, loaderHTML, navigate, setMeta, enhancePasswords } from './ui.js';
 import { openAuth, logout } from './auth.js';
 import { home } from './views/home.js';
@@ -9,6 +10,7 @@ import { bookings } from './views/bookings.js';
 import { editProfile } from './views/edit-profile.js';
 import { resetPassword, verifyEmail, resendVerification } from './views/account.js';
 import { privacy, terms } from './views/legal.js';
+import { adminPage } from './views/admin.js';
 
 // [pattern, view, page title, description] — titles help search engines and shared links.
 const routes = [
@@ -20,7 +22,8 @@ const routes = [
   [/^\/profile$/, editProfile, 'My profile'],
   [/^\/reset$/, resetPassword, 'Reset password'],
   [/^\/verify$/, verifyEmail, 'Confirm email'],
-  [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information, including Google sign-in and Google Calendar data.'],
+  [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information.'],
+  [/^\/admin$/, adminPage, 'Admin'],
   [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
 ];
 
@@ -28,6 +31,19 @@ const routes = [
 function renderNotice() {
   const box = $('#notice');
   const me = state.me;
+  if (me?.acting_as) {
+    // An admin is seeing the site as this person
+    box.hidden = false;
+    box.innerHTML = `<div class="container notice-inner acting">
+      <span>${icon('eye', 18)} You're viewing the site as <b>${esc(me.name)}</b> (${esc(me.email)}).</span>
+      <span class="notice-actions"><button class="btn btn-sm btn-primary" id="back-admin">Back to admin</button></span></div>`;
+    $('#back-admin').onclick = async () => {
+      const r = await api('/admin/back', { method: 'POST' });
+      setMe(r.user);
+      navigate('/admin?tab=people');
+    };
+    return;
+  }
   if (!me || me.email_verified || currentPath === '/verify') { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   box.innerHTML = `<div class="container notice-inner">
@@ -112,6 +128,7 @@ function renderNav() {
           <a href="/profile">${icon('edit', 18)} Edit profile & skills</a>
           <a href="/bookings">${icon('calendar', 18)} My bookings</a>
           <a href="/messages">${icon('message', 18)} Messages</a>
+          ${state.me.is_admin && !state.me.acting_as ? `<a href="/admin">${icon('lock', 18)} Admin</a>` : ''}
           <button data-logout>${icon('logout', 18)} Log out</button>
         </div>
       </div>`
