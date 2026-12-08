@@ -22,7 +22,7 @@ import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
-import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect } from './mailer.js';
+import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect, mailLog, readMailLog } from './mailer.js';
 import {
   buildIcs, bookingForCal, feedBookings, calLinks, calendarRow, resetFeedToken, userByFeedToken, bookingInvite,
 } from './calendar.js';
@@ -246,7 +246,10 @@ const LIVE = "approval = 'approved'";
 const needsApproval = () => !/^(off|false|0|no)$/i.test(String(process.env.APPROVE_NEW_MEMBERS || '').trim()) && (ADMIN_EMAILS.length > 0 || !!SUPERADMIN_PASSWORD);
 
 function notifyNewMember(u) {
-  if (!ADMIN_EMAILS.length) return;
+  if (!ADMIN_EMAILS.length) {
+    mailLog(`SKIPPED  new-member alert for ${u.email}: ADMIN_EMAIL is not set on the server${u.pending ? ' (they are waiting for approval in the Approvals tab)' : ''}`);
+    return;
+  }
   (async () => {
     const token = u.pending ? await createToken(u.id, 'approve', APPROVE_TTL) : null;
     const total = (await one('SELECT COUNT(*) AS n FROM users')).n;
@@ -1101,7 +1104,8 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
-registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited });
+registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
+  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: ADMIN_EMAILS, appUrl: APP_URL, approval: needsApproval() }), readMailLog });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {

@@ -11,7 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
-  const { createToken, findToken, sendMail, layout, APP_URL, limited } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -188,6 +188,33 @@ export function registerAdmin(app, h) {
       await q.run(`DELETE FROM users WHERE id IN (${list})`, ...ids);
     });
   }
+
+  // ---------- email check ----------
+  app.get('/api/admin/mail', admin, async (req, res) => {
+    res.json({ ...mailStatus(), log: readMailLog(40) });
+  });
+
+  // Sends a test email to the ADMIN_EMAIL address(es) and reports the real result.
+  app.post('/api/admin/mail/test', admin, async (req, res) => {
+    if (limited(`mailtest:${req.uid}`, 6, 15 * 60e3)) fail(429, 'Please wait a few minutes before sending another test.');
+    const s = mailStatus();
+    if (!s.adminEmails.length) fail(400, 'ADMIN_EMAIL is not set on the server, so there is nowhere to send alerts. Add it in cPanel (Setup Node.js App, Environment variables) and restart the app.');
+    try {
+      await sendMail({
+        to: s.adminEmails.join(', '),
+        subject: 'Test email from bookmyhour.in',
+        ...layout({
+          heading: 'Your admin emails work',
+          intro: `This test was sent from the admin page. New-member approval emails go to this same address (${s.adminEmails.join(', ')}).`,
+          button: 'Open the admin page', url: `${APP_URL}/admin?tab=approvals`,
+          outro: 'If this landed in Spam or Promotions, mark it "Not spam" so future approval emails arrive in your inbox.',
+        }),
+      });
+    } catch (e) {
+      fail(502, `The mail server refused it: ${e.message}`);
+    }
+    res.json({ ok: true, to: s.adminEmails, smtp: s.smtp });
+  });
 
   // ---------- approvals ----------
   // New members start as 'pending': hidden from the site and unable to book until approved.

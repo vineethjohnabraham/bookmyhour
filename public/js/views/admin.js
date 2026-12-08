@@ -53,8 +53,46 @@ async function overview(body) {
       ${tile(s.messages, 'Messages sent')}
       ${tile(s.reviews, 'Reviews')}
     </div>
+    <h2 class="a-h">Email check</h2>
+    <div id="a-mail" class="panel a-mail"><p class="muted">Loading…</p></div>
     ${s.topLocalities.length ? `<h2 class="a-h">Top localities</h2>
       <div class="a-bars">${s.topLocalities.map((l) => `<div><span>${esc(l.locality)}</span><i style="--w:${Math.round((Number(l.n) / Number(s.topLocalities[0].n)) * 100)}%"></i><b>${l.n}</b></div>`).join('')}</div>` : ''}`;
+  mailCheck($('#a-mail', body)).catch((e) => { $('#a-mail', body).innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; });
+}
+
+// ---------------------------------------------------------------- email check
+async function mailCheck(box) {
+  const m = await api('/admin/mail');
+  const row = (ok, label, value) => `<li class="${ok ? 'ok' : 'no'}">${icon(ok ? 'check' : 'x', 16)}<span><b>${label}</b> ${value}</span></li>`;
+  box.innerHTML = `
+    <ul class="a-checks">
+      ${row(m.smtp, 'Sending email:', m.smtp ? `on, through ${esc(m.host)}:${m.port} as ${esc(m.user || '(no login)')}` : 'off. SMTP_HOST is not set, so emails are only saved on the server and nobody receives them.')}
+      ${row(m.adminEmails.length > 0, 'Admin alerts go to:', m.adminEmails.length ? m.adminEmails.map(esc).join(', ') : 'nobody. ADMIN_EMAIL is not set, so no new-member or approval emails are sent.')}
+      ${row(true, 'Sent from:', esc(m.from))}
+      ${row(/^https:\/\//.test(m.appUrl), 'Links in emails open:', esc(m.appUrl))}
+      ${row(true, 'New members need approval:', m.approval ? 'yes' : 'no')}
+    </ul>
+    <div class="a-mail-actions">
+      <button class="btn btn-primary" id="a-mail-test" ${m.adminEmails.length ? '' : 'disabled'}>${icon('message', 16)} Send a test email</button>
+      <span class="muted small" id="a-mail-result"></span>
+    </div>
+    <details class="a-log"><summary>Recent email log (${m.log.length} lines)</summary>
+      <pre>${m.log.length ? m.log.map((l) => esc(l)).reverse().join('\n') : 'Nothing logged yet.'}</pre></details>`;
+  $('#a-mail-test', box)?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const out = $('#a-mail-result', box);
+    busy(btn, true, 'Sending');
+    try {
+      const r = await api('/admin/mail/test', { method: 'POST' });
+      out.textContent = r.smtp ? `Sent to ${r.to.join(', ')}. Check the inbox, and the Spam and Promotions folders.` : 'Saved to the dev mailbox (no SMTP on this computer).';
+      out.className = 'small ok-text';
+    } catch (err) {
+      out.textContent = err.message;
+      out.className = 'small bad-text';
+    }
+    busy(btn, false);
+    mailCheck(box).then(() => { const o = $('#a-mail-result', box); if (o) { o.textContent = out.textContent; o.className = out.className; } });
+  });
 }
 
 // ---------------------------------------------------------------- approvals

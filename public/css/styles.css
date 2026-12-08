@@ -971,3 +971,18 @@ svg.ic { flex-shrink: 0; }
 .a-tile.alert { background: #fff2c9; }
 .admin-tabs .count { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 .35rem; margin-left: .35rem; border-radius: 999px; background: #e5484d; color: #fff; font-size: .72rem; font-weight: 800; }
 .a-approve-bulk { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }
+
+/* Admin email check */
+.a-mail { padding: 1.1rem 1.2rem; }
+.a-checks { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .55rem; }
+.a-checks li { display: flex; gap: .55rem; align-items: flex-start; line-height: 1.45; overflow-wrap: anywhere; }
+.a-checks li svg { flex: none; margin-top: .15rem; }
+.a-checks li.ok svg { color: #2f9a12; }
+.a-checks li.no { color: #b42318; }
+.a-checks li.no svg { color: #e5484d; }
+.a-mail-actions { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; }
+.ok-text { color: #2f7d12; font-weight: 600; }
+.bad-text { color: #b42318; font-weight: 600; }
+.a-log { margin-top: 1rem; }
+.a-log summary { cursor: pointer; font-weight: 600; }
+.a-log pre { margin: .6rem 0 0; max-height: 18rem; overflow: auto; background: var(--bg-2); border-radius: 12px; padding: .8rem; font-size: .78rem; white-space: pre-wrap; overflow-wrap: anywhere; }

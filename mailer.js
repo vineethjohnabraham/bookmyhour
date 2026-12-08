@@ -27,7 +27,7 @@ const transport = smtpEnabled
 
 // Every email sent or failed is noted in data/mail.log (readable in cPanel's File Manager).
 // Passwords are never written to it.
-function mailLog(line) {
+export function mailLog(line) {
   try {
     const file = path.join(dataDir, 'mail.log');
     if (fs.existsSync(file) && fs.statSync(file).size > 1_000_000) fs.renameSync(file, `${file}.old`);
@@ -87,8 +87,18 @@ export async function sendMail({ to, subject, html, text, invite }) {
   const at = new Date().toISOString();
   const file = `${at.replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}.json`;
   fs.writeFileSync(path.join(outboxDir, file), JSON.stringify({ to, subject, html, text, at, invite: invite?.content || null }));
+  mailLog(`dev box  to ${to}: ${subject}`);
   const link = text.match(/https?:\/\/\S+/)?.[0];
   console.log(`📧 [dev mailbox] To ${to}: ${subject}${link ? `\n   ${link}` : ''}`);
+}
+
+/** The last lines of data/mail.log (newest last). */
+export function readMailLog(lines = 30) {
+  try {
+    const file = path.join(dataDir, 'mail.log');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').slice(-lines);
+  } catch { return []; }
 }
 
 /** Latest emails saved in the dev outbox (newest first). */
