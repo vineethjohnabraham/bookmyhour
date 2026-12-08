@@ -962,3 +962,12 @@ svg.ic { flex-shrink: 0; }
 .add-interest input:focus { outline: none; border-style: solid; border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-soft); }
 #my-sessions { scroll-margin-top: 90px; }
 .check input, .switch-row input { flex: none; margin-top: .15em; } /* checkboxes keep their size when the label wraps */
+
+/* Approvals */
+.notice-inner.pending { background: transparent; }
+.notice-inner.pending > span { align-items: flex-start; }
+.a-tag.pending { background: #fff2c9; color: #8a5a00; }
+.a-tag.rejected { background: #ffe2ea; color: #c42a55; }
+.a-tile.alert { background: #fff2c9; }
+.admin-tabs .count { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 .35rem; margin-left: .35rem; border-radius: 999px; background: #e5484d; color: #fff; font-size: .72rem; font-weight: 800; }
+.a-approve-bulk { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }

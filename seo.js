@@ -56,7 +56,7 @@ const RATING = `(SELECT ROUND(AVG(rating), 1) FROM reviews r WHERE r.provider_id
 /** Every practitioner with active sessions (small sites: one query, filtered in code). */
 async function practitioners() {
   const users = await all(`SELECT u.id, u.name, u.handle, u.tagline, u.city, u.locality, u.photo, u.avatar_hue, ${RATING}
-    FROM users u WHERE u.is_provider = 1 OR EXISTS (SELECT 1 FROM skills s WHERE s.user_id = u.id AND s.active = 1)`);
+    FROM users u WHERE u.approval = 'approved' AND (u.is_provider = 1 OR EXISTS (SELECT 1 FROM skills s WHERE s.user_id = u.id AND s.active = 1))`);
   const skills = await all('SELECT user_id, category, title, price, duration, mode FROM skills WHERE active = 1 ORDER BY price');
   const byUser = new Map();
   for (const s of skills) { if (!byUser.has(s.user_id)) byUser.set(s.user_id, []); byUser.get(s.user_id).push(s); }

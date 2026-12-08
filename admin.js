@@ -1,6 +1,7 @@
 // Admin API (/api/admin/*). Only the people whose email is in ADMIN_EMAIL, with that
 // email confirmed, can use it. Everything here acts on real data, so each action is explicit.
 import bcrypt from 'bcryptjs';
+import express from 'express';
 import { one, all, run, tx } from './db.js';
 import { CATEGORY_IDS, CITIES } from './constants.js';
 import { demoPractitioners } from './demo-data.js';
@@ -10,6 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -44,6 +46,7 @@ export function registerAdmin(app, h) {
         verified: await n('SELECT COUNT(*) AS n FROM users WHERE email_verified = 1'),
         demo: await n('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1'),
         newThisWeek: await n('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', weekAgo),
+        pending: await n("SELECT COUNT(*) AS n FROM users WHERE approval = 'pending'"),
       },
       bookings: {
         total: Object.values(byStatus).reduce((a, b) => a + b, 0),
@@ -75,8 +78,10 @@ export function registerAdmin(app, h) {
     if (filter === 'demo') where.push('u.is_demo = 1');
     if (filter === 'real') where.push('u.is_demo = 0');
     if (filter === 'unverified') where.push('u.email_verified = 0');
+    if (filter === 'pending') where.push("u.approval = 'pending'");
+    if (filter === 'rejected') where.push("u.approval = 'rejected'");
     const users = await all(`
-      SELECT u.id, u.name, u.email, u.city, u.locality, u.is_provider, u.email_verified, u.is_demo, u.photo, u.avatar_hue, u.created_at,
+      SELECT u.id, u.name, u.email, u.city, u.locality, u.is_provider, u.email_verified, u.is_demo, u.photo, u.avatar_hue, u.created_at, u.approval,
         (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count,
         (SELECT COUNT(*) FROM bookings b WHERE b.provider_id = u.id OR b.client_id = u.id) AS booking_count
       FROM users u ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -183,6 +188,103 @@ export function registerAdmin(app, h) {
       await q.run(`DELETE FROM users WHERE id IN (${list})`, ...ids);
     });
   }
+
+  // ---------- approvals ----------
+  // New members start as 'pending': hidden from the site and unable to book until approved.
+  async function setApproval(id, decision) {
+    const u = await one('SELECT id, name, email, approval FROM users WHERE id = ?', id);
+    if (!u) fail(404, 'User not found');
+    if (String(u.email).toLowerCase() === SUPERADMIN_EMAIL) fail(403, 'The superadmin account cannot be changed here.');
+    const status = decision === 'approve' ? 'approved' : 'rejected';
+    if (u.approval === status) return { ...u, changed: false };
+    await run('UPDATE users SET approval = ? WHERE id = ?', status, id);
+    await run("UPDATE tokens SET used = 1 WHERE user_id = ? AND kind = 'approve'", id); // the emailed link is done with
+    if (status === 'rejected') {
+      await run("UPDATE bookings SET status = 'cancelled' WHERE (client_id = ? OR provider_id = ?) AND status IN ('pending', 'confirmed')", id, id);
+      await endSessions(id);
+    } else {
+      io.to(`u${id}`).emit('approved');
+      sendMail({
+        to: u.email,
+        subject: "You're in! Your bookmyhour.in account is approved",
+        ...layout({
+          heading: `You're approved, ${u.name.split(' ')[0]}`,
+          intro: 'Your bookmyhour.in account is now active. People can find your page, and you can book sessions with anyone on the site.',
+          button: 'Open bookmyhour.in', url: `${APP_URL}/profile`,
+          outro: 'Thanks for joining. If you offer sessions, add your prices and weekly hours so people can book you.',
+        }),
+      }).catch(mailError);
+    }
+    return { ...u, approval: status, changed: true };
+  }
+
+  app.get('/api/admin/approvals', admin, async (req, res) => {
+    const show = req.query.show === 'rejected' ? 'rejected' : 'pending';
+    const users = await all(`
+      SELECT u.id, u.name, u.email, u.city, u.locality, u.tagline, u.interests, u.is_provider, u.email_verified, u.photo, u.avatar_hue, u.handle, u.created_at,
+        (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count
+      FROM users u WHERE u.approval = ? ORDER BY u.id ${show === 'pending' ? 'ASC' : 'DESC'} LIMIT 500`, show);
+    res.json({ users });
+  });
+
+  app.post('/api/admin/users/:id/approval', admin, async (req, res) => {
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'reject') fail(400, 'Choose approve or reject');
+    const u = await setApproval(idParam(req.params.id), decision);
+    res.json({ ok: true, approval: u.approval });
+  });
+
+  // One-click approval from the admin email. Opening the link only shows the person;
+  // the change happens when a button is pressed, so email link scanners can't approve anyone.
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const page = (title, inner) => `<!doctype html><html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${esc(title)} · bookmyhour.in</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1f5eff;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#0e0f12;padding:20px}
+.card{background:#fff;border-radius:28px;padding:30px 28px;max-width:460px;width:100%}.logo{font-weight:800;font-size:20px;letter-spacing:-.04em;margin-bottom:18px}.logo b{color:#1a4fd6}
+h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-height:1.55;margin:0 0 14px}dl{margin:0 0 20px;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px}dt{color:#6a7085}dd{margin:0;font-weight:600;word-break:break-word}
+.row{display:flex;gap:10px;flex-wrap:wrap}button,a.btn{font:inherit;font-weight:700;font-size:16px;border:0;border-radius:999px;padding:13px 24px;cursor:pointer;text-decoration:none;display:inline-block}
+.ok{background:#0e0f12;color:#fff}.no{background:#ffe2ea;color:#c42a55}.ghost{background:#eef2ff;color:#1a4fd6}.tag{display:inline-block;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:#fff2c9;color:#8a5c00;margin-bottom:12px}
+.tag.approved{background:#e6f7d9;color:#2f7d12}.tag.rejected{background:#ffe2ea;color:#c42a55}</style></head>
+<body><main class="card"><div class="logo">bookmy<b>hour</b>.in</div>${inner}</main></body></html>`;
+  const adminLink = '<a class="btn ghost" href="/admin?tab=approvals">Open the Approvals tab</a>';
+  const expired = () => page('Link expired', `<h1>This link has expired or was already used</h1>
+    <p>Approval links work for 14 days, and only until the person is approved or rejected.</p><p>You can see everyone waiting on the admin page.</p>${adminLink}`);
+  const details = async (id) => {
+    const u = await one('SELECT id, name, email, city, locality, is_provider, interests, approval, created_at FROM users WHERE id = ?', id);
+    const practice = u.interests ? (await listCategories()).find((c) => c.id === u.interests.split(',')[0])?.name : '';
+    const joined = new Date(String(u.created_at).replace(' ', 'T') + (/[zZ+]/.test(String(u.created_at)) ? '' : 'Z'));
+    return { u, html: `<dl><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Email</dt><dd>${esc(u.email)}</dd>
+      <dt>Location</dt><dd>${esc([u.locality, u.city].filter(Boolean).join(', ') || 'Not given')}</dd>
+      <dt>Joined as</dt><dd>${u.is_provider ? `Practitioner${practice ? ` (${esc(practice)})` : ''}` : 'Member (to book)'}</dd>
+      <dt>Joined</dt><dd>${esc(isNaN(joined) ? '' : joined.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }))}</dd></dl>` };
+  };
+
+  app.get('/admin/approve', async (req, res) => {
+    res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer');
+    const raw = String(req.query.token || '');
+    const t = await findToken(raw, 'approve');
+    if (!t) return res.status(410).type('html').send(expired());
+    const { u, html } = await details(t.user_id);
+    res.type('html').send(page(`Approve ${u.name}`, `<span class="tag">Waiting for approval</span><h1>Approve ${esc(u.name)}?</h1>
+      <p>Once approved, they're visible on the site and can book sessions. We'll email them to say they're in.</p>${html}
+      <form method="post" action="/admin/approve" class="row"><input type="hidden" name="token" value="${esc(raw)}">
+        <button class="ok" name="decision" value="approve">✓ Approve</button>
+        <button class="no" name="decision" value="reject">Reject</button></form>`));
+  });
+
+  app.post('/admin/approve', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (limited(`approve:${req.ip}`, 30, 15 * 60e3)) return res.status(429).type('html').send(page('Slow down', '<h1>Too many tries</h1><p>Please wait a few minutes.</p>'));
+    const decision = req.body?.decision;
+    const t = await findToken(String(req.body?.token || ''), 'approve');
+    if (!t) return res.status(410).type('html').send(expired());
+    if (decision !== 'approve' && decision !== 'reject') return res.status(400).type('html').send(page('Choose', '<h1>Please choose Approve or Reject</h1>'));
+    const u = await setApproval(t.user_id, decision);
+    const { html } = await details(t.user_id);
+    res.type('html').send(page(decision === 'approve' ? 'Approved' : 'Rejected', decision === 'approve'
+      ? `<span class="tag approved">Approved</span><h1>${esc(u.name)} is approved</h1><p>They're now visible on the site and can book. We've emailed them to let them know.</p>${html}${adminLink}`
+      : `<span class="tag rejected">Rejected</span><h1>${esc(u.name)} was rejected</h1><p>They can't log in, and they were not emailed. You can still approve them later from the admin page.</p>${html}${adminLink}`));
+  });
 
   // ---------- bookings ----------
   app.get('/api/admin/bookings', admin, async (req, res) => {

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
   google_sub     VARCHAR(64)   NULL,                 -- Google account id when linked
   is_provider    TINYINT(1)    NOT NULL DEFAULT 0,
   is_demo        TINYINT(1)    NOT NULL DEFAULT 0,   -- sample account created from the admin page
+  approval       VARCHAR(10)   NOT NULL DEFAULT 'approved', -- pending | approved | rejected (new sign-ups start as pending)
   handle         VARCHAR(30)   NULL,                -- custom page name: bookmyhour.in/<handle>
   lat            DOUBLE        NULL,                -- map position of their area (from the location search)
   lng            DOUBLE        NULL,

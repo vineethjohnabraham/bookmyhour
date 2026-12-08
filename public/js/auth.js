@@ -145,7 +145,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       setMe(r.user, r.counts);
       m.close();
       if (mode === 'signup') {
-        toast(`Welcome aboard, ${r.user.name.split(' ')[0]}! We've emailed you a link to confirm your address.`, 'ok', 6000);
+        toast(`Welcome aboard, ${r.user.name.split(' ')[0]}! We'll review your account shortly. Meanwhile, please confirm your email from the link we sent.`, 'ok', 8000);
         if (r.user.is_provider) { navigate('/profile'); return; }
       } else {
         toast(`Welcome back, ${r.user.name.split(' ')[0]}`, 'ok');

@@ -8,3 +8,4 @@ startup-error.log
 *.zip
 tmp/
 .claude/settings.local.json
+marketing/

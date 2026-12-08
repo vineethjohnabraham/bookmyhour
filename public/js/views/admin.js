@@ -12,19 +12,20 @@ export async function adminPage(el, { params }) {
       <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
     return;
   }
-  const tab = ['overview', 'people', 'bookings', 'practices', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tab = ['overview', 'approvals', 'people', 'bookings', 'practices', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const { users: waiting } = await api('/admin/approvals');
   el.innerHTML = `
     ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
-        ${[['overview', 'Overview'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['samples', 'Sample practitioners']]
-          .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}</button>`).join('')}
+        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['samples', 'Sample practitioners']]
+          .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}${k === 'approvals' && waiting.length ? `<span class="count" aria-label="${waiting.length} waiting">${waiting.length}</span>` : ''}</button>`).join('')}
       </div>
       <div id="admin-body" class="admin-body"></div>
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
   const body = $('#admin-body', el);
-  await ({ overview, people, bookings, practices, samples })[tab](body);
+  await ({ overview, approvals, people, bookings, practices, samples })[tab](body);
 }
 
 // ---------------------------------------------------------------- overview
@@ -32,6 +33,7 @@ async function overview(body) {
   const s = await api('/admin/stats');
   const tile = (n, label, sub = '') => `<div class="a-tile"><b>${Number(n).toLocaleString('en-IN')}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
   body.innerHTML = `
+    ${s.users.pending ? `<a class="a-tile alert" href="/admin?tab=approvals" style="display:block;margin-bottom:1rem;text-decoration:none;color:inherit"><b>${s.users.pending}</b><span>Waiting for your approval</span><small>Open the Approvals tab</small></a>` : ''}
     <h2 class="a-h">People</h2>
     <div class="a-tiles">
       ${tile(s.users.total, 'Members', `${s.users.newThisWeek} new this week`)}
@@ -55,6 +57,67 @@ async function overview(body) {
       <div class="a-bars">${s.topLocalities.map((l) => `<div><span>${esc(l.locality)}</span><i style="--w:${Math.round((Number(l.n) / Number(s.topLocalities[0].n)) * 100)}%"></i><b>${l.n}</b></div>`).join('')}</div>` : ''}`;
 }
 
+// ---------------------------------------------------------------- approvals
+async function approvals(body, show = 'pending') {
+  const { users } = await api(`/admin/approvals?show=${show}`);
+  const joined = (d) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  body.innerHTML = `
+    <div class="a-approve-bulk">
+      <p class="muted" style="margin:0">${show === 'pending'
+        ? 'New members wait here until you approve them. Until then they are hidden from the site and cannot book. Approving emails them to say they are in.'
+        : 'People you rejected. They cannot log in. You can still approve them.'}</p>
+      <div class="seg" role="group" aria-label="Show">
+        <button data-show="pending" class="${show === 'pending' ? 'active' : ''}">Waiting</button>
+        <button data-show="rejected" class="${show === 'rejected' ? 'active' : ''}">Rejected</button>
+      </div>
+    </div>
+    ${show === 'pending' && users.length > 1 ? `<button class="btn btn-primary" id="a-approve-all" style="margin-bottom:1rem">${icon('check', 16)} Approve all ${users.length}</button>` : ''}
+    <div class="a-list">${users.length ? users.map((u) => `
+      <div class="a-row" data-id="${u.id}">
+        ${avatar(u, 'md')}
+        <div class="a-main">
+          <div><b>${esc(u.name)}</b>${u.email_verified ? '<span class="a-tag">Email confirmed</span>' : '<span class="a-tag warn">Email not confirmed</span>'}</div>
+          <small>${esc(u.email)}</small>
+          <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner${u.interests ? ` (${esc(cat(u.interests.split(',')[0]).name)})` : ''}${u.skill_count ? `, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : ''}` : 'Member, here to book'} · joined ${joined(u.created_at)}</small>
+          ${u.tagline ? `<small>“${esc(u.tagline)}”</small>` : ''}
+        </div>
+        <div class="a-actions">
+          <button class="btn btn-sm btn-primary" data-decide="approve">${icon('check', 16)} Approve</button>
+          ${show === 'pending' ? '<button class="btn btn-sm btn-danger" data-decide="reject">Reject</button>' : ''}
+          <a class="btn btn-sm btn-ghost" href="/member/${u.id}" target="_blank" rel="noopener">Profile</a>
+        </div>
+      </div>`).join('') : `<div class="empty">${icon('check', 40)}<h3>${show === 'pending' ? 'Nobody is waiting' : 'Nobody rejected'}</h3><p class="muted">${show === 'pending' ? "You'll get an email with an approval link whenever someone new joins." : ''}</p></div>`}</div>`;
+
+  const refreshBadge = async () => {
+    const { users: w } = await api('/admin/approvals');
+    const tabBtn = document.querySelector('.admin-tabs [data-tab="approvals"]');
+    if (tabBtn) tabBtn.innerHTML = `Approvals${w.length ? `<span class="count">${w.length}</span>` : ''}`;
+  };
+  body.querySelectorAll('[data-show]').forEach((b) => b.addEventListener('click', () => approvals(body, b.dataset.show)));
+  body.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', async () => {
+    const id = Number(b.closest('.a-row').dataset.id);
+    const u = users.find((x) => x.id === id);
+    const decision = b.dataset.decide;
+    if (decision === 'reject' && !(await confirmModal(`Reject ${u.name}?`, 'They will be logged out and unable to log in. They are not emailed. You can approve them later from Rejected.', { okText: 'Reject', danger: true }))) return;
+    busy(b, true, '');
+    try {
+      await api(`/admin/users/${id}/approval`, { method: 'POST', body: { decision } });
+      toast(decision === 'approve' ? `${u.name} approved and emailed` : `${u.name} rejected`, decision === 'approve' ? 'ok' : undefined);
+      await approvals(body, show);
+      refreshBadge();
+    } catch (err) { toast(err.message, 'bad'); busy(b, false); }
+  }));
+  $('#a-approve-all', body)?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!(await confirmModal(`Approve all ${users.length}?`, 'Each of them gets an email saying they are in.', { okText: 'Approve all' }))) return;
+    busy(btn, true, 'Approving');
+    for (const u of users) await api(`/admin/users/${u.id}/approval`, { method: 'POST', body: { decision: 'approve' } }).catch(() => {});
+    toast(`Approved ${users.length} people`, 'ok');
+    await approvals(body, show);
+    refreshBadge();
+  });
+}
+
 // ---------------------------------------------------------------- people
 async function people(body) {
   body.innerHTML = `
@@ -63,6 +126,7 @@ async function people(body) {
       <select class="input" id="a-filter" aria-label="Show">
         <option value="all">Everyone</option><option value="real">Real members</option>
         <option value="demo">Sample accounts</option><option value="unverified">Email not confirmed</option>
+        <option value="pending">Waiting for approval</option><option value="rejected">Rejected</option>
       </select>
     </div>
     <p class="muted small" id="a-count"></p>
@@ -78,7 +142,7 @@ async function people(body) {
       <div class="a-row" data-id="${u.id}">
         ${avatar(u, 'md')}
         <div class="a-main">
-          <div><b>${esc(u.name)}</b>${u.is_admin ? '<span class="a-tag admin">Admin</span>' : ''}${u.is_demo ? '<span class="a-tag">Sample</span>' : ''}${u.email_verified ? '' : '<span class="a-tag warn">Not confirmed</span>'}</div>
+          <div><b>${esc(u.name)}</b>${u.is_admin ? '<span class="a-tag admin">Admin</span>' : ''}${u.is_demo ? '<span class="a-tag">Sample</span>' : ''}${u.email_verified ? '' : '<span class="a-tag warn">Not confirmed</span>'}${u.approval === 'pending' ? '<span class="a-tag pending">Waiting approval</span>' : u.approval === 'rejected' ? '<span class="a-tag rejected">Rejected</span>' : ''}</div>
           <small>${esc(u.email)}</small>
           <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : 'Member'} · ${u.booking_count} booking${u.booking_count === 1 ? '' : 's'} · joined ${new Date(u.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
         </div>

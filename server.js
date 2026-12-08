@@ -91,7 +91,7 @@ const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1)
 
 async function auth(req, res, next) {
   const id = req.session.userId;
-  if (!id || !await one('SELECT id FROM users WHERE id = ?', id)) {
+  if (!id || !await one("SELECT id FROM users WHERE id = ? AND approval <> 'rejected'", id)) {
     return res.status(401).json({ error: 'Please log in first' });
   }
   req.uid = id;
@@ -116,8 +116,9 @@ const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM user
 const getMe = async (id) => {
   const u = await getUser(id);
   if (u) {
-    const p = await one('SELECT email, email_verified FROM users WHERE id = ?', id);
+    const p = await one('SELECT email, email_verified, approval FROM users WHERE id = ?', id);
     u.email = p.email;
+    u.approval = p.approval || 'approved';
     u.email_verified = !!p.email_verified;
     u.is_admin = u.email_verified && isAdminEmail(p.email);
     u.is_superadmin = !!SUPERADMIN_PASSWORD && String(p.email).toLowerCase() === SUPERADMIN_EMAIL;
@@ -238,9 +239,16 @@ setRecipientRedirect(async (to) => {
   return ADMIN_EMAILS.length ? { to: ADMIN_EMAILS.join(', '), label: `${u.name}, ${u.email}` } : false;
 });
 
+// New members are hidden and can't book until an admin approves them.
+const APPROVE_TTL = 14 * 24 * 60 * 60 * 1000; // 14 days
+const LIVE = "approval = 'approved'";
+// On unless turned off with APPROVE_NEW_MEMBERS=off, and only when there is an admin to do the approving.
+const needsApproval = () => !/^(off|false|0|no)$/i.test(String(process.env.APPROVE_NEW_MEMBERS || '').trim()) && (ADMIN_EMAILS.length > 0 || !!SUPERADMIN_PASSWORD);
+
 function notifyNewMember(u) {
   if (!ADMIN_EMAILS.length) return;
   (async () => {
+    const token = u.pending ? await createToken(u.id, 'approve', APPROVE_TTL) : null;
     const total = (await one('SELECT COUNT(*) AS n FROM users')).n;
     const when = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
     const details = [
@@ -251,16 +259,19 @@ function notifyNewMember(u) {
       `Signed up with: ${u.method}`,
       `When: ${when}`,
       `Members now: ${total}`,
+      ...(u.pending ? ['', 'Status: waiting for your approval. Until you approve them, they are hidden from the site and cannot book anyone.'] : []),
     ];
     await sendMail({
       to: ADMIN_EMAILS.join(', '),
-      subject: `New member on bookmyhour: ${u.name}`,
+      subject: u.pending ? `Approve new member: ${u.name}` : `New member on bookmyhour: ${u.name}`,
       ...layout({
         heading: `${u.name} just joined`,
         intro: details.join('\n'),
-        button: 'View their profile',
-        url: `${APP_URL}/member/${u.id}`,
-        outro: 'You get this email because your address is set as ADMIN_EMAIL for the site.',
+        ...(u.pending ? {
+          button: 'Review and approve',
+          url: `${APP_URL}/admin/approve?token=${token}`,
+          outro: `This link works for 14 days. You can also approve or reject them any time in the Approvals tab: ${APP_URL}/admin?tab=approvals . You get this email because your address is set as ADMIN_EMAIL for the site.`,
+        } : { button: 'View their profile', url: `${APP_URL}/member/${u.id}`, outro: 'You get this email because your address is set as ADMIN_EMAIL for the site.' }),
       }),
     });
   })().catch(mailError);
@@ -293,7 +304,7 @@ app.get('/api/meta', async (req, res) => {
     today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
     demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
     stats: {
-      members: (await one('SELECT COUNT(*) AS n FROM users')).n,
+      members: (await one(`SELECT COUNT(*) AS n FROM users WHERE ${LIVE}`)).n,
       providers: (await one('SELECT COUNT(DISTINCT user_id) AS n FROM skills WHERE active = 1')).n,
       skills: (await one('SELECT COUNT(*) AS n FROM skills WHERE active = 1')).n,
       cities: (await one("SELECT COUNT(DISTINCT city) AS n FROM users WHERE city <> ''")).n,
@@ -327,13 +338,13 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    'INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests,
+    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved',
   ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
   sendVerifyEmail({ id, name, email }).catch(mailError);
-  notifyNewMember({ id, name, email, city, locality, isProvider: !!b.is_provider, method: 'Email and password' });
+  notifyNewMember({ id, name, email, city, locality, isProvider: !!b.is_provider, method: 'Email and password', pending: needsApproval() });
   res.status(201).json({ user: await getMe(id), counts: { unread: 0, pending: 0 } });
 });
 
@@ -415,11 +426,12 @@ app.post('/api/auth/login', async (req, res) => {
     await login(req, id);
     return res.json({ user: await getMe(id), counts: await counts(id) });
   }
-  const u = await one('SELECT id, password_hash FROM users WHERE email = ?', email);
+  const u = await one('SELECT id, password_hash, approval FROM users WHERE email = ?', email);
   // Exact match first; then without stray spaces a phone keyboard may have added.
   const matches = u && ((await bcrypt.compare(password, u.password_hash)) ||
     (password !== password.trim() && (await bcrypt.compare(password.trim(), u.password_hash))));
   if (!matches) fail(401, 'Email or password is incorrect');
+  if (u.approval === 'rejected') fail(403, 'This account was not approved. If you think this is a mistake, write to hello@bookmyhour.in.');
   await login(req, u.id);
   res.json({ user: await getMe(u.id), counts: await counts(u.id) });
 });
@@ -529,7 +541,7 @@ app.get('/api/members', async (req, res) => {
   const mode = String(req.query.mode || '');
   const type = String(req.query.type || 'all');
 
-  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE email <> ? ORDER BY created_at DESC`, SUPERADMIN_EMAIL)).map(shapeUser);
+  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE email <> ? AND ${LIVE} ORDER BY created_at DESC`, SUPERADMIN_EMAIL)).map(shapeUser);
   const skillsByUser = new Map();
   for (const s of await all('SELECT id, user_id, category, title, price, duration, mode FROM skills WHERE active = 1 ORDER BY price')) {
     if (!skillsByUser.has(s.user_id)) skillsByUser.set(s.user_id, []);
@@ -581,8 +593,10 @@ app.get('/api/reviews/featured', async (req, res) => {
 
 app.get('/api/members/:id', async (req, res) => {
   const id = idParam(req.params.id);
-  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE id = ? AND email <> ?`, id, SUPERADMIN_EMAIL));
+  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS}, approval FROM users WHERE id = ? AND email <> ?`, id, SUPERADMIN_EMAIL));
   if (!u) fail(404, 'Member not found');
+  // Waiting for approval: only they and the admins can see the page
+  if (u.approval !== 'approved' && req.session.userId !== id && !(await getMe(req.session.userId || 0))?.is_admin) fail(404, 'Member not found');
   u.skills = await all('SELECT id, category, title, description, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', id);
   u.availability = await all('SELECT weekday, start_hour, end_hour FROM availability WHERE user_id = ? ORDER BY weekday, start_hour', id);
   u.reviews = await all(`
@@ -843,6 +857,8 @@ app.post('/api/bookings', auth, async (req, res) => {
   const skill = await one('SELECT * FROM skills WHERE id = ? AND active = 1', Number(b.skillId));
   if (!skill) fail(404, 'This session is no longer available');
   if (skill.user_id === req.uid) fail(400, "You can't book your own session");
+  if ((await one('SELECT approval FROM users WHERE id = ?', req.uid)).approval !== 'approved') fail(403, "Your account is waiting for approval. You can book sessions as soon as it's approved, usually within a day.");
+  if ((await one('SELECT approval FROM users WHERE id = ?', skill.user_id))?.approval !== 'approved') fail(404, 'This session is no longer available');
   const date = String(b.date || '');
   if (!isValidDate(date)) fail(400, 'Please pick a date');
   const start = Number(b.start);
@@ -1085,7 +1101,7 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
-registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged });
+registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {
@@ -1113,7 +1129,7 @@ app.get('/sitemap.xml', async (req, res) => {
     { loc: '/terms', priority: '0.3', freq: 'monthly' },
     // Local search pages (practice, practice + city, practice + city + area, city)
     ...(await allLandingPages()).map((pg) => ({ loc: pg.path, priority: pg.locality ? '0.6' : pg.city ? '0.8' : '0.7', freq: 'daily' })),
-    ...(await all('SELECT u.id, u.handle, u.photo, u.name, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 GROUP BY u.id, u.handle, u.photo, u.name'))
+    ...(await all('SELECT u.id, u.handle, u.photo, u.name, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 WHERE u.${LIVE} GROUP BY u.id, u.handle, u.photo, u.name'))
       .map((u) => ({ loc: u.handle ? `/${u.handle}` : `/member/${u.id}`, image: u.photo, imageTitle: u.name, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
   ];
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -1285,8 +1301,8 @@ async function pageSeo(p, query) {
   if (mm || hm) {
     const cols = 'id, name, tagline, bio, city, locality, languages, handle, photo, email';
     const u = mm
-      ? await one(`SELECT ${cols} FROM users WHERE id = ?`, Number(mm[1]))
-      : await one(`SELECT ${cols} FROM users WHERE handle = ?`, hm[1]);
+      ? await one(`SELECT ${cols} FROM users WHERE id = ? AND ${LIVE}`, Number(mm[1]))
+      : await one(`SELECT ${cols} FROM users WHERE handle = ? AND ${LIVE}`, hm[1]);
     if (!u || String(u.email).toLowerCase() === SUPERADMIN_EMAIL) return null;
     return memberSeo(u);
   }

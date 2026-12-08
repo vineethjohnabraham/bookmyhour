@@ -49,6 +49,14 @@ function renderNotice() {
     };
     return;
   }
+  if (me?.approval === 'pending') {
+    box.hidden = false;
+    box.innerHTML = `<div class="container notice-inner pending">
+      <span>${icon('clock', 18)} <span>Thanks for joining! Your account is <b>waiting for approval</b>, usually within a day. Meanwhile you can set up your profile; you'll be visible and able to book once approved.</span></span>
+      ${me.email_verified ? '' : '<span class="notice-actions"><button class="link-btn" id="resend-verify">Resend email confirmation</button></span>'}</div>`;
+    if (!me.email_verified) $('#resend-verify').onclick = (e) => resendVerification(e.currentTarget);
+    return;
+  }
   if (!me || me.email_verified || currentPath === '/verify') { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   box.innerHTML = `<div class="container notice-inner">
@@ -187,6 +195,11 @@ function syncSocket() {
       const t = toast(`${msg.from_name}: ${msg.body.split('\n')[0].slice(0, 70)}`);
       t.addEventListener('click', () => { navigate(`/messages/${msg.from_id}`); });
     }
+  });
+  socket.on('approved', async () => {
+    const r = await api('/auth/me');
+    setMe(r.user, r.counts);
+    toast("Your account is approved. You're now visible and can book sessions.", 'ok', 7000);
   });
   socket.on('booking', (b) => {
     window.dispatchEvent(new CustomEvent('bmh:booking', { detail: b }));
