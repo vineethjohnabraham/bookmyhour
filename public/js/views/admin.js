@@ -67,10 +67,12 @@ async function mailCheck(box) {
   box.innerHTML = `
     <ul class="a-checks">
       ${row(m.smtp, 'Sending email:', m.smtp ? `on, through ${esc(m.host)}:${m.port} as ${esc(m.user || '(no login)')}` : 'off. SMTP_HOST is not set, so emails are only saved on the server and nobody receives them.')}
-      ${row(m.adminEmails.length > 0, 'Admin alerts go to:', m.adminEmails.length ? m.adminEmails.map(esc).join(', ') : 'nobody. ADMIN_EMAIL is not set, so no new-member or approval emails are sent.')}
+      ${row(m.adminEmails.length > 0, 'Admin alerts go to:', m.adminEmails.length ? m.adminEmails.map(esc).join(', ') : 'nobody. The app cannot see ADMIN_EMAIL, so no new-member or approval emails are sent. If you added it in cPanel, press Restart on the app, then reload this page.')}
       ${row(true, 'Sent from:', esc(m.from))}
       ${row(/^https:\/\//.test(m.appUrl), 'Links in emails open:', esc(m.appUrl))}
       ${row(true, 'New members need approval:', m.approval ? 'yes' : 'no')}
+      ${row(true, 'App last started:', new Date(m.startedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }))}
+      ${row(true, 'Settings the app can see:', m.settings.length ? m.settings.map(esc).join(', ') : 'none')}
     </ul>
     <div class="a-mail-actions">
       <button class="btn btn-primary" id="a-mail-test" ${m.adminEmails.length ? '' : 'disabled'}>${icon('message', 16)} Send a test email</button>

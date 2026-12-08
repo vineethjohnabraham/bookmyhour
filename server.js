@@ -203,7 +203,20 @@ async function sendResetEmail(user) {
 const mailError = (e) => console.error('Email failed to send:', e.message);
 
 // Site owner alert for every new member. Set ADMIN_EMAIL (one or more addresses, comma-separated).
-const ADMIN_EMAILS = String(process.env.ADMIN_EMAIL || '').split(',').map((s) => s.trim()).filter(Boolean);
+// Forgiving about how it was typed in the host's panel: stray spaces, letter case, quotes,
+// or ADMIN_EMAILS / ADMIN_MAIL instead of ADMIN_EMAIL.
+function envLoose(...names) {
+  const want = names.map((n) => n.toUpperCase());
+  const key = names.find((n) => process.env[n]?.trim()) ||
+    Object.keys(process.env).find((k) => want.includes(k.trim().toUpperCase()) && process.env[k]?.trim());
+  return key ? process.env[key].trim().replace(/^(['"])(.*)\1$/, '$2') : '';
+}
+const ADMIN_EMAILS = envLoose('ADMIN_EMAIL', 'ADMIN_EMAILS', 'ADMIN_MAIL').split(/[,;\s]+/).map((s) => s.trim()).filter((s) => s.includes('@'));
+const STARTED_AT = new Date();
+// Names (never values) of the settings this app can see, to spot a typo or a missing restart.
+const settingNames = () => Object.keys(process.env)
+  .filter((k) => /ADMIN|SMTP|MAIL|APP_URL|SUPERADMIN|DB_|SESSION|APPROVE/i.test(k))
+  .map((k) => (k !== k.trim() ? `"${k}" (has spaces)` : k)).sort();
 
 // Superadmin: a login set only by environment variables (SUPERADMIN_ID, SUPERADMIN_PASSWORD),
 // never stored in the code. It has a hidden account so the rest of the site works as normal,
@@ -1105,7 +1118,7 @@ if (DEV_MAIL) {
 
 // ---------- admin ----------
 registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
-  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: ADMIN_EMAILS, appUrl: APP_URL, approval: needsApproval() }), readMailLog });
+  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: ADMIN_EMAILS, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {
