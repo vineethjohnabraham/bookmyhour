@@ -271,6 +271,10 @@ const SQLITE_SCHEMA = `
     is_read    INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
+  CREATE TABLE IF NOT EXISTS site_settings (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS tokens (
     hash       TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

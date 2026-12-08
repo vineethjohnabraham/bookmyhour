@@ -11,7 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
-  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -194,11 +194,20 @@ export function registerAdmin(app, h) {
     res.json({ ...mailStatus(), log: readMailLog(40) });
   });
 
-  // Sends a test email to the ADMIN_EMAIL address(es) and reports the real result.
+  // Where admin alerts go, saved in the database (used when ADMIN_EMAIL isn't set on the server).
+  app.put('/api/admin/mail/alerts', admin, async (req, res) => {
+    const raw = text(req.body?.emails, 500, { label: 'Email' });
+    const list = parseEmails(raw);
+    if (raw.trim() && !list.length) fail(400, 'Please enter a valid email address, like name@gmail.com');
+    await saveAlertEmails(list);
+    res.json({ ...mailStatus(), log: readMailLog(40) });
+  });
+
+  // Sends a test email to the admin alert address(es) and reports the real result.
   app.post('/api/admin/mail/test', admin, async (req, res) => {
     if (limited(`mailtest:${req.uid}`, 6, 15 * 60e3)) fail(429, 'Please wait a few minutes before sending another test.');
     const s = mailStatus();
-    if (!s.adminEmails.length) fail(400, 'ADMIN_EMAIL is not set on the server, so there is nowhere to send alerts. Add it in cPanel (Setup Node.js App, Environment variables) and restart the app.');
+    if (!s.adminEmails.length) fail(400, 'There is no admin alert address yet. Type one in the box above and press Save.');
     try {
       await sendMail({
         to: s.adminEmails.join(', '),

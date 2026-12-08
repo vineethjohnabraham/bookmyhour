@@ -33,7 +33,7 @@ async function overview(body) {
   const s = await api('/admin/stats');
   const tile = (n, label, sub = '') => `<div class="a-tile"><b>${Number(n).toLocaleString('en-IN')}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
   body.innerHTML = `
-    ${s.users.pending ? `<a class="a-tile alert" href="/admin?tab=approvals" style="display:block;margin-bottom:1rem;text-decoration:none;color:inherit"><b>${s.users.pending}</b><span>Waiting for your approval</span><small>Open the Approvals tab</small></a>` : ''}
+    ${s.users.pending ? `<a class="a-tile alert" href="/admin?tab=approvals" style="margin-bottom:1rem;text-decoration:none;color:inherit;max-width:22rem"><b>${s.users.pending}</b><span>Waiting for your approval</span><small>Open the Approvals tab</small></a>` : ''}
     <h2 class="a-h">People</h2>
     <div class="a-tiles">
       ${tile(s.users.total, 'Members', `${s.users.newThisWeek} new this week`)}
@@ -67,19 +67,35 @@ async function mailCheck(box) {
   box.innerHTML = `
     <ul class="a-checks">
       ${row(m.smtp, 'Sending email:', m.smtp ? `on, through ${esc(m.host)}:${m.port} as ${esc(m.user || '(no login)')}` : 'off. SMTP_HOST is not set, so emails are only saved on the server and nobody receives them.')}
-      ${row(m.adminEmails.length > 0, 'Admin alerts go to:', m.adminEmails.length ? m.adminEmails.map(esc).join(', ') : 'nobody. The app cannot see ADMIN_EMAIL, so no new-member or approval emails are sent. If you added it in cPanel, press Restart on the app, then reload this page.')}
+      ${row(m.adminEmails.length > 0, 'Admin alerts go to:', m.adminEmails.length ? `${m.adminEmails.map(esc).join(', ')} <span class="muted">(${m.alertSource === 'env' ? 'from ADMIN_EMAIL on the server' : 'saved on this page'})</span>` : 'nobody yet, so no new-member or approval emails are sent. Type your address below and press Save.')}
       ${row(true, 'Sent from:', esc(m.from))}
       ${row(/^https:\/\//.test(m.appUrl), 'Links in emails open:', esc(m.appUrl))}
       ${row(true, 'New members need approval:', m.approval ? 'yes' : 'no')}
       ${row(true, 'App last started:', new Date(m.startedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }))}
       ${row(true, 'Settings the app can see:', m.settings.length ? m.settings.map(esc).join(', ') : 'none')}
     </ul>
+    <form id="a-alerts" class="a-alerts" novalidate>
+      <label class="field"><span>Send new-member and approval emails to</span>
+        <input name="emails" type="text" inputmode="email" autocomplete="email" placeholder="you@gmail.com (separate several with commas)" value="${esc((m.savedAlertEmails || []).join(', '))}" ${m.alertSource === 'env' ? 'disabled' : ''}></label>
+      <button class="btn" type="submit" ${m.alertSource === 'env' ? 'disabled' : ''}>Save</button>
+      ${m.alertSource === 'env' ? '<p class="muted small" style="flex-basis:100%;margin:0">Set by ADMIN_EMAIL in the server settings. Remove that setting to change it here.</p>' : ''}
+    </form>
     <div class="a-mail-actions">
       <button class="btn btn-primary" id="a-mail-test" ${m.adminEmails.length ? '' : 'disabled'}>${icon('message', 16)} Send a test email</button>
       <span class="muted small" id="a-mail-result"></span>
     </div>
     <details class="a-log"><summary>Recent email log (${m.log.length} lines)</summary>
       <pre>${m.log.length ? m.log.map((l) => esc(l)).reverse().join('\n') : 'Nothing logged yet.'}</pre></details>`;
+  $('#a-alerts', box)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('[type=submit]');
+    busy(btn, true, 'Saving');
+    try {
+      const r = await api('/admin/mail/alerts', { method: 'PUT', body: { emails: e.target.emails.value } });
+      toast(r.adminEmails.length ? `Admin emails will go to ${r.adminEmails.join(', ')}` : 'Admin alert address removed', 'ok');
+      mailCheck(box);
+    } catch (err) { toast(err.message, 'bad'); busy(btn, false); }
+  });
   $('#a-mail-test', box)?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const out = $('#a-mail-result', box);

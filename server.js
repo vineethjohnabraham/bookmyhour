@@ -211,11 +211,26 @@ function envLoose(...names) {
     Object.keys(process.env).find((k) => want.includes(k.trim().toUpperCase()) && process.env[k]?.trim());
   return key ? process.env[key].trim().replace(/^(['"])(.*)\1$/, '$2') : '';
 }
-const ADMIN_EMAILS = envLoose('ADMIN_EMAIL', 'ADMIN_EMAILS', 'ADMIN_MAIL').split(/[,;\s]+/).map((s) => s.trim()).filter((s) => s.includes('@'));
+const parseEmails = (s) => [...new Set(String(s || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)))];
+// From the server settings. These addresses also get admin rights (once their email is confirmed).
+const ADMIN_EMAILS = parseEmails(envLoose('ADMIN_EMAIL', 'ADMIN_EMAILS', 'ADMIN_MAIL'));
+// Where new-member / approval alerts go: ADMIN_EMAIL if set, otherwise the address saved on the admin page.
+let savedAlertEmails = [];
+async function loadAlertEmails() {
+  savedAlertEmails = parseEmails((await one("SELECT v FROM site_settings WHERE k = 'alert_emails'"))?.v);
+}
+async function saveAlertEmails(list) {
+  const v = parseEmails(list.join(',')).join(', ');
+  if (await one("SELECT k FROM site_settings WHERE k = 'alert_emails'")) await run("UPDATE site_settings SET v = ? WHERE k = 'alert_emails'", v);
+  else await run("INSERT INTO site_settings (k, v) VALUES ('alert_emails', ?)", v);
+  await loadAlertEmails();
+}
+const alertEmails = () => (ADMIN_EMAILS.length ? ADMIN_EMAILS : savedAlertEmails);
+await loadAlertEmails().catch((e) => console.error('Could not read site settings:', e.message));
 const STARTED_AT = new Date();
 // Names (never values) of the settings this app can see, to spot a typo or a missing restart.
 const settingNames = () => Object.keys(process.env)
-  .filter((k) => /ADMIN|SMTP|MAIL|APP_URL|SUPERADMIN|DB_|SESSION|APPROVE/i.test(k))
+  .filter((k) => /^\s*(ADMIN|SMTP_|MAIL_|APP_URL|SUPERADMIN|DB_|SESSION_SECRET|APPROVE)/i.test(k))
   .map((k) => (k !== k.trim() ? `"${k}" (has spaces)` : k)).sort();
 
 // Superadmin: a login set only by environment variables (SUPERADMIN_ID, SUPERADMIN_PASSWORD),
@@ -249,18 +264,18 @@ async function superadminAccount() {
 setRecipientRedirect(async (to) => {
   const u = await one('SELECT name, email, is_demo FROM users WHERE email = ?', String(to).toLowerCase());
   if (!u || !u.is_demo) return null;
-  return ADMIN_EMAILS.length ? { to: ADMIN_EMAILS.join(', '), label: `${u.name}, ${u.email}` } : false;
+  return alertEmails().length ? { to: alertEmails().join(', '), label: `${u.name}, ${u.email}` } : false;
 });
 
 // New members are hidden and can't book until an admin approves them.
 const APPROVE_TTL = 14 * 24 * 60 * 60 * 1000; // 14 days
 const LIVE = "approval = 'approved'";
 // On unless turned off with APPROVE_NEW_MEMBERS=off, and only when there is an admin to do the approving.
-const needsApproval = () => !/^(off|false|0|no)$/i.test(String(process.env.APPROVE_NEW_MEMBERS || '').trim()) && (ADMIN_EMAILS.length > 0 || !!SUPERADMIN_PASSWORD);
+const needsApproval = () => !/^(off|false|0|no)$/i.test(String(process.env.APPROVE_NEW_MEMBERS || '').trim()) && (alertEmails().length > 0 || ADMIN_EMAILS.length > 0 || !!SUPERADMIN_PASSWORD);
 
 function notifyNewMember(u) {
-  if (!ADMIN_EMAILS.length) {
-    mailLog(`SKIPPED  new-member alert for ${u.email}: ADMIN_EMAIL is not set on the server${u.pending ? ' (they are waiting for approval in the Approvals tab)' : ''}`);
+  if (!alertEmails().length) {
+    mailLog(`SKIPPED  new-member alert for ${u.email}: no admin alert address (set ADMIN_EMAIL, or save one in Email check on the admin page)${u.pending ? ' (they are waiting for approval in the Approvals tab)' : ''}`);
     return;
   }
   (async () => {
@@ -278,7 +293,7 @@ function notifyNewMember(u) {
       ...(u.pending ? ['', 'Status: waiting for your approval. Until you approve them, they are hidden from the site and cannot book anyone.'] : []),
     ];
     await sendMail({
-      to: ADMIN_EMAILS.join(', '),
+      to: alertEmails().join(', '),
       subject: u.pending ? `Approve new member: ${u.name}` : `New member on bookmyhour: ${u.name}`,
       ...layout({
         heading: `${u.name} just joined`,
@@ -286,8 +301,8 @@ function notifyNewMember(u) {
         ...(u.pending ? {
           button: 'Review and approve',
           url: `${APP_URL}/admin/approve?token=${token}`,
-          outro: `This link works for 14 days. You can also approve or reject them any time in the Approvals tab: ${APP_URL}/admin?tab=approvals . You get this email because your address is set as ADMIN_EMAIL for the site.`,
-        } : { button: 'View their profile', url: `${APP_URL}/member/${u.id}`, outro: 'You get this email because your address is set as ADMIN_EMAIL for the site.' }),
+          outro: `This link works for 14 days. You can also approve or reject them any time in the Approvals tab: ${APP_URL}/admin?tab=approvals . You get this email because your address is set to receive admin alerts for the site.`,
+        } : { button: 'View their profile', url: `${APP_URL}/member/${u.id}`, outro: 'You get this email because your address is set to receive admin alerts for the site.' }),
       }),
     });
   })().catch(mailError);
@@ -1118,7 +1133,7 @@ if (DEV_MAIL) {
 
 // ---------- admin ----------
 registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
-  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: ADMIN_EMAILS, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog });
+  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {

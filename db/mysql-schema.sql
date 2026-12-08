@@ -117,6 +117,12 @@ CREATE TABLE IF NOT EXISTS messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- One-time tokens for email verification and password reset (only a SHA-256 hash is stored)
+CREATE TABLE IF NOT EXISTS site_settings (
+  k          VARCHAR(40)   NOT NULL,                 -- e.g. alert_emails
+  v          VARCHAR(1000) NOT NULL DEFAULT '',
+  PRIMARY KEY (k)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS tokens (
   hash       CHAR(64)     NOT NULL,
   user_id    INT UNSIGNED NOT NULL,

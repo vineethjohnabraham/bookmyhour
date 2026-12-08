@@ -986,3 +986,6 @@ svg.ic { flex-shrink: 0; }
 .a-log { margin-top: 1rem; }
 .a-log summary { cursor: pointer; font-weight: 600; }
 .a-log pre { margin: .6rem 0 0; max-height: 18rem; overflow: auto; background: var(--bg-2); border-radius: 12px; padding: .8rem; font-size: .78rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.a-alerts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; margin: 0 0 1rem; }
+.a-alerts .field { flex: 1 1 18rem; margin: 0; }
