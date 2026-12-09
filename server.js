@@ -128,7 +128,7 @@ const getMe = async (id) => {
     u.email = p.email;
     u.visibility = p.visibility || 'public';
     u.flat = p.flat || '';
-    u.society = p.society_id ? { ...(await one('SELECT id, name, slug FROM societies WHERE id = ?', p.society_id)), role: p.society_role, status: p.society_status } : null;
+    u.society = p.society_id ? { ...(await one('SELECT id, name, slug, status AS listing FROM societies WHERE id = ?', p.society_id)), role: p.society_role, status: p.society_status } : null;
     u.timezone = p.timezone || '';
     u.phone = p.phone || '';
     u.approval = p.approval || 'approved';
@@ -430,7 +430,7 @@ app.post('/api/auth/signup', async (req, res) => {
   const timezone = cleanTz(b.timezone);
   // Their apartment society, if they live in one on the site: their committee approves them first
   const societyId = Number(b.societyId) || null;
-  if (societyId && !(await one('SELECT 1 FROM societies WHERE id = ? AND active = 1', societyId))) fail(400, 'Please choose your society from the list');
+  if (societyId && !(await one("SELECT 1 FROM societies WHERE id = ? AND active = 1 AND status = 'live'", societyId))) fail(400, 'Please choose your society from the list');
   const flat = societyId ? text(b.flat, 30, { label: 'Flat number' }) : '';
   if (societyId && !flat) fail(400, 'Please enter your flat or house number, so your committee can confirm you');
   const visibility = societyId && b.visibility === 'society' ? 'society' : 'public';
@@ -1315,7 +1315,7 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
-registerSocieties(app, { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved });
+registerSocieties(app, { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved, alertEmails, mailLog });
 
 registerAdmin(app, {
   NO_PHONE, phoneFree, fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
@@ -1527,7 +1527,7 @@ async function pageSeo(p, query) {
   // A society's page: its name only (who lives there is for its residents)
   const sm = p.match(/^\/society\/([a-z0-9-]+)$/);
   if (sm) {
-    const s = await one('SELECT name, city, locality FROM societies WHERE slug = ? AND active = 1', sm[1]);
+    const s = await one("SELECT name, city, locality FROM societies WHERE slug = ? AND active = 1 AND status = 'live'", sm[1]);
     if (!s) return null;
     const where = [s.locality, s.city].filter(Boolean).join(', ');
     return { title: `${s.name} on bookmyhour.in`, desc: `Residents of ${s.name}${where ? `, ${where}` : ''} book sessions with their neighbours on bookmyhour.in.`, canonical: p, h1: s.name };

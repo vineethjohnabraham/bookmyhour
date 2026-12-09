@@ -39,3 +39,39 @@ export function visibilityChoice(current = 'public') {
       <label class="check"><input type="radio" name="visibility" value="society" ${current === 'society' ? 'checked' : ''}> ${icon('lock', 18)} <span><b>Only my society</b><small>Hidden from everyone else</small></span></label>
     </div>`;
 }
+
+/** A member adds their apartment society; the bookmyhour team checks it before it goes live. */
+export function addSocietyModal({ onDone } = {}) {
+  const m = openModal(`<h2>Add your society</h2>
+    <p class="muted">Tell us about your apartment society. The bookmyhour team checks it's real, then it goes live and you become its society admin: you choose the committee and approve neighbours as they join.</p>
+    <form id="soc-add" novalidate><div class="form-error" hidden></div>
+      <label class="field"><span>Society name</span><input name="name" maxlength="80" placeholder="e.g. Prestige Lakeside Habitat" required></label>
+      <div class="a-two">
+        <label class="field"><span>Area</span><input name="locality" maxlength="80" placeholder="e.g. Varthur"></label>
+        <label class="field"><span>City</span><input name="city" maxlength="60" placeholder="e.g. Bengaluru" required></label>
+      </div>
+      <label class="field"><span>About <small>(optional: number of homes, landmark)</small></span><textarea name="about" maxlength="500" style="min-height:64px" placeholder="e.g. 600 homes near Varthur lake"></textarea></label>
+      <label class="field"><span>Your flat or house number <small>(only the committee and the site admin see it)</small></span><input name="flat" maxlength="30" placeholder="e.g. B-1204" required></label>
+      ${visibilityChoice('public')}
+      <button class="btn btn-primary btn-block" type="submit">Send for approval</button>
+    </form>`);
+  $('#soc-add', m.el).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const box = $('.form-error', f);
+    const missing = !f.name.value.trim() ? 'Please enter the society name' : !f.city.value.trim() ? 'Please enter the city' : !f.flat.value.trim() ? 'Please enter your flat or house number' : '';
+    if (missing) { box.textContent = missing; box.hidden = false; return; }
+    const btn = $('button[type=submit]', f);
+    busy(btn, true, 'Sending');
+    try {
+      await api('/societies/request', { method: 'POST', body: { name: f.name.value, locality: f.locality.value, city: f.city.value, about: f.about.value, flat: f.flat.value, visibility: f.visibility.value } });
+      await loadMe();
+      m.close();
+      toast("Thanks! We'll check your society and email you once it's live.", 'ok', 7000);
+      onDone?.();
+    } catch (err) {
+      busy(btn, false);
+      box.textContent = err.message; box.hidden = false;
+    }
+  });
+}

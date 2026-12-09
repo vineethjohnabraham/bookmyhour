@@ -36,7 +36,7 @@ export function canSee(viewer, u) {
 }
 
 export function registerSocieties(app, h) {
-  const { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved } = h;
+  const { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved, alertEmails, mailLog } = h;
 
   const society = async (id) => one('SELECT * FROM societies WHERE id = ?', id);
   const memberCount = async (id) => Number((await one("SELECT COUNT(*) AS n FROM users WHERE society_id = ? AND society_status = 'approved' AND approval = 'approved'", id)).n);
@@ -65,7 +65,7 @@ export function registerSocieties(app, h) {
   /** Someone asked to join a society: tell its committee. */
   async function requestJoin(uid, sid, { flat, visibility }) {
     const s = await society(sid);
-    if (!s || !s.active) fail(404, 'Society not found');
+    if (!s || !s.active || s.status !== 'live') fail(404, 'Society not found');
     await run("UPDATE users SET society_id = ?, society_role = 'member', society_status = 'pending', flat = ?, visibility = ? WHERE id = ?",
       s.id, flat, visibility, uid);
     const u = await one('SELECT name, email, phone FROM users WHERE id = ?', uid);
@@ -80,13 +80,13 @@ export function registerSocieties(app, h) {
   app.get('/api/societies', async (req, res) => {
     const rows = await all(`SELECT s.id, s.name, s.slug, s.city, s.locality,
         (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'approved' AND u.approval = 'approved') AS members
-      FROM societies s WHERE s.active = 1 ORDER BY s.name`);
+      FROM societies s WHERE s.active = 1 AND s.status = 'live' ORDER BY s.name`);
     res.set('Cache-Control', 'public, max-age=60').json({ societies: rows.map((r) => ({ ...r, members: Number(r.members) })) });
   });
 
   // One society's page. Residents (and site admins) also see who's in it; others see how to join.
   app.get('/api/societies/:slug', async (req, res) => {
-    const s = await one('SELECT * FROM societies WHERE slug = ? AND active = 1', String(req.params.slug).toLowerCase());
+    const s = await one("SELECT * FROM societies WHERE slug = ? AND active = 1 AND status = 'live'", String(req.params.slug).toLowerCase());
     if (!s) fail(404, 'Society not found');
     const uid = req.session.userId || 0;
     const me = uid ? await one('SELECT society_id, society_role, society_status, flat, visibility FROM users WHERE id = ?', uid) : null;
@@ -114,6 +114,46 @@ export function registerSocieties(app, h) {
     res.json({ user: await getMe(req.uid) });
   });
 
+  // A member adds their apartment society. It goes live once a site admin checks it; they become its admin.
+  app.post('/api/societies/request', auth, async (req, res) => {
+    if (limited(`socreq:${req.uid}`, 3, 24 * 60 * 60e3)) fail(429, "You've asked to add a few societies today. Please try again tomorrow.");
+    const b = req.body || {};
+    const name = text(b.name, 80, { required: true, label: 'Society name' }).replace(/\s+/g, ' ');
+    const city = text(b.city, 60, { required: true, label: 'City' });
+    const locality = text(b.locality, 80, { label: 'Area' });
+    const flat = tidyFlat(b.flat);
+    if (!flat) fail(400, 'Please enter your flat or house number');
+    if (name.length < 3) fail(400, 'Please enter the full name of your society');
+    const me = await one('SELECT society_id, society_role, society_status FROM users WHERE id = ?', req.uid);
+    if (me.society_role === 'admin' && me.society_status === 'approved') fail(400, 'You already run a society on bookmyhour');
+    let slug = slugify(name);
+    if (slug.length < 3) fail(400, 'Please enter the full name of your society');
+    const same = await one('SELECT name, status, city FROM societies WHERE slug = ? OR (LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?))', slug, name, city);
+    if (same?.status === 'live') fail(409, `${same.name} is already on bookmyhour. Choose it from the list to join.`);
+    if (same?.status === 'pending') fail(409, `Someone has already asked to add ${same.name}. The bookmyhour team is checking it.`);
+    for (let i = 2; await one('SELECT 1 FROM societies WHERE slug = ?', slug); i++) slug = `${slugify(name).slice(0, 36)}-${i}`;
+    // One request at a time: an earlier one of theirs that's still waiting is withdrawn
+    await run("UPDATE societies SET status = 'rejected', active = 0 WHERE status = 'pending' AND requested_by = ?", req.uid);
+    const r = await run("INSERT INTO societies (name, slug, city, locality, about, active, status, requested_by) VALUES (?, ?, ?, ?, ?, 0, 'pending', ?)",
+      name, slug, city, locality, text(b.about, 500, { label: 'About' }), req.uid);
+    await run("UPDATE users SET society_id = ?, society_role = 'admin', society_status = 'pending', flat = ?, visibility = ? WHERE id = ?",
+      r.insertId, flat, visibilityOf(b.visibility), req.uid);
+    const u = await one('SELECT name, email, phone FROM users WHERE id = ?', req.uid);
+    if (alertEmails().length) {
+      sendMail({
+        to: alertEmails().join(', '), subject: `New society to check: ${name}`,
+        ...layout({
+          heading: `${u.name} wants to add ${name}`,
+          intro: [`Society: ${name}`, `Where: ${[locality, city].filter(Boolean).join(', ')}`, `Asked by: ${u.name} (${u.email}${u.phone ? `, ${formatPhone(u.phone)}` : ''}), flat ${flat}`, '',
+            'Please check the apartment is real (and that they live there), then approve or decline it in the Societies tab. Once approved, they become its society admin and choose the committee.'].join('\n'),
+          button: 'Review the society', url: `${APP_URL}/admin?tab=societies`,
+          outro: 'You get this email because your address is set to receive admin alerts for the site.',
+        }),
+      }).catch(mailError);
+    } else mailLog(`SKIPPED  new society request (${name}): no admin alert address set`);
+    res.json({ user: await getMe(req.uid) });
+  });
+
   // Their own flat number and who sees them
   app.put('/api/me/society', auth, async (req, res) => {
     const u = await one('SELECT society_id FROM users WHERE id = ?', req.uid);
@@ -127,6 +167,8 @@ export function registerSocieties(app, h) {
   app.post('/api/me/society/leave', auth, async (req, res) => {
     const u = await one('SELECT society_id, society_role, society_status FROM users WHERE id = ?', req.uid);
     if (u.society_role === 'admin' && u.society_status === 'approved') fail(400, "You're this society's admin. Ask the site admin to name a new admin first.");
+    // Withdrawing a request to add a new society: drop the request too
+    if (u.society_id) await run("UPDATE societies SET status = 'rejected', active = 0 WHERE id = ? AND status = 'pending' AND requested_by = ?", u.society_id, req.uid);
     await run("UPDATE users SET society_id = NULL, society_role = '', society_status = '', flat = '', visibility = 'public' WHERE id = ?", req.uid);
     res.json({ user: await getMe(req.uid) });
   });
@@ -218,8 +260,10 @@ export function registerSocieties(app, h) {
     await siteAdmin(req);
     const rows = await all(`SELECT s.*,
         (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'approved') AS members,
-        (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'pending') AS pending
-      FROM societies s ORDER BY s.active DESC, s.name`);
+        (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'pending') AS pending,
+        r.name AS requested_by_name, r.email AS requested_by_email, r.phone AS requested_by_phone, r.flat AS requested_by_flat
+      FROM societies s LEFT JOIN users r ON r.id = s.requested_by
+      ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'live' THEN 1 ELSE 2 END, s.active DESC, s.name`);
     const admins = await all("SELECT society_id, name, email, society_role AS role FROM users WHERE society_id IS NOT NULL AND society_status = 'approved' AND society_role IN ('admin', 'committee') ORDER BY name");
     res.json({ societies: rows.map((s) => ({ ...s, active: !!Number(s.active), members: Number(s.members), pending: Number(s.pending),
       committee: admins.filter((a) => Number(a.society_id) === s.id).map(({ society_id, ...a }) => a) })) });
@@ -241,11 +285,37 @@ export function registerSocieties(app, h) {
     res.json({ society: await society(r.insertId) });
   });
 
+  // Approve (it goes live, the member who asked runs it) or decline a member's request to add a society
+  app.post('/api/admin/societies/:id/decision', auth, async (req, res) => {
+    await siteAdmin(req);
+    const s = await society(idParam(req.params.id));
+    if (!s || s.status !== 'pending') fail(404, 'No such request');
+    const asker = s.requested_by ? await one('SELECT id, name, email, society_id FROM users WHERE id = ?', s.requested_by) : null;
+    const stillTheirs = asker && Number(asker.society_id) === s.id;
+    if (req.body?.decision === 'approve') {
+      await run("UPDATE societies SET status = 'live', active = 1 WHERE id = ?", s.id);
+      if (stillTheirs) await run("UPDATE users SET society_role = 'admin', society_status = 'approved' WHERE id = ?", asker.id);
+      if (asker) sendMail({ to: asker.email, subject: `${s.name} is now on bookmyhour`, ...layout({
+        heading: `${s.name} is live`,
+        intro: `Thanks for adding ${s.name}. You're its society admin: add committee members, and approve neighbours as they join. Share the society page with your residents.`,
+        button: 'Open your society page', url: `${APP_URL}/society/${s.slug}?tab=manage` }) }).catch(mailError);
+    } else if (req.body?.decision === 'reject') {
+      await run("UPDATE societies SET status = 'rejected', active = 0 WHERE id = ?", s.id);
+      if (stillTheirs) await run("UPDATE users SET society_id = NULL, society_role = '', society_status = '', flat = '', visibility = 'public' WHERE id = ?", asker.id);
+      if (asker) sendMail({ to: asker.email, subject: `About ${s.name} on bookmyhour`, ...layout({
+        heading: `We couldn't add ${s.name}`,
+        intro: `We couldn't confirm ${s.name} as an apartment society, so it hasn't been added. If you think this is a mistake, reply to this email with a few details (address, number of homes, the association's contact) and we'll take another look.`,
+        button: 'Open bookmyhour.in', url: `${APP_URL}/profile` }) }).catch(mailError);
+    } else fail(400, 'Choose approve or reject');
+    res.json({ ok: true });
+  });
+
   app.put('/api/admin/societies/:id', auth, async (req, res) => {
     await siteAdmin(req);
     const s = await society(idParam(req.params.id));
     if (!s) fail(404, 'Society not found');
     const b = req.body || {};
+    if (s.status !== 'live') fail(400, 'Approve or decline this society first');
     await run('UPDATE societies SET name = ?, city = ?, locality = ?, about = ?, active = ? WHERE id = ?',
       text(b.name, 80, { required: true, label: 'Society name' }), text(b.city, 60, { label: 'City' }), text(b.locality, 80, { label: 'Area' }),
       text(b.about, 500, { label: 'About' }), b.active === false ? 0 : 1, s.id);

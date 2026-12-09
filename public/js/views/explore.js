@@ -1,8 +1,16 @@
 import { api } from '../api.js';
 import { state } from '../state.js';
-import { $, esc, icon, memberCard, loaderHTML, pageBand } from '../ui.js';
+import { $, esc, icon, memberCard, loaderHTML, pageBand, navigate, setMeta } from '../ui.js';
+import { requireLogin } from '../auth.js';
+import { addSocietyModal } from '../society-ui.js';
+
+/** Members | Societies switch at the top of Explore. */
+const viewTabs = (view) => `<div class="seg explore-tabs" role="tablist" aria-label="Explore">
+  <a role="tab" href="/explore" class="${view === 'members' ? 'active' : ''}" aria-selected="${view === 'members'}">${icon('users', 17)} Members</a>
+  <a role="tab" href="/explore?view=societies" class="${view === 'societies' ? 'active' : ''}" aria-selected="${view === 'societies'}">${icon('home', 17)} Societies</a></div>`;
 
 export async function explore(el, { params, signal }) {
+  if (params.get('view') === 'societies') return societiesView(el);
   const { categories, cities } = state.meta;
   const f = {
     q: params.get('q') || '',
@@ -15,6 +23,7 @@ export async function explore(el, { params, signal }) {
   el.innerHTML = `
   ${pageBand('Our community', 'Meet the <em>members</em>', 'Practitioners offering sessions, and people looking to learn, across India and online.')}
   <div class="container">
+    ${viewTabs('members')}
     <div class="cat-tabs" role="group" aria-label="Discipline">
       <button class="cat-tab" data-cat="">${icon('users', 18)} All</button>
       ${categories.map((c) => `<button class="cat-tab" data-cat="${c.id}">${icon(c.id, 18)} ${esc(c.name)}</button>`).join('')}
@@ -77,4 +86,43 @@ export async function explore(el, { params, signal }) {
   await load();
   const active = el.querySelector('.cat-tab.active');
   if (active) active.parentElement.scrollLeft = active.offsetLeft - 40;
+}
+
+/** Explore › Societies: apartment societies on bookmyhour, and adding yours. */
+async function societiesView(el) {
+  setMeta({ title: 'Apartment societies', description: 'Apartment societies on bookmyhour.in: residents book yoga, fitness, tuition, music and more with their neighbours.' });
+  el.innerHTML = `
+  ${pageBand('Our community', 'Apartment <em>societies</em>', 'Residents book yoga, fitness, tuition, music and more with their neighbours. Each society\'s committee confirms who lives there.')}
+  <div class="container">
+    ${viewTabs('societies')}
+    <div class="filter-row">
+      <div class="search">${icon('search', 18)}<input class="input" id="s-q" type="search" placeholder="Search a society, area or city" aria-label="Search societies"></div>
+      <button class="btn btn-primary" id="s-add">${icon('plus', 16)} Add your society</button>
+    </div>
+    <div id="s-results">${loaderHTML}</div>
+  </div>`;
+  const { societies } = await api('/societies');
+  const draw = (q = '') => {
+    const t = q.trim().toLowerCase();
+    const list = societies.filter((s) => !t || [s.name, s.locality, s.city].join(' ').toLowerCase().includes(t));
+    $('#s-results', el).innerHTML = list.length
+      ? `<p class="result-count"><b>${list.length}</b> ${list.length === 1 ? 'society' : 'societies'}</p>
+        <div class="soc-grid">${list.map((s) => `
+          <a class="soc-card" href="/society/${esc(s.slug)}">
+            <span class="soc-ic">${icon('home', 22)}</span>
+            <span><b>${esc(s.name)}</b><small>${esc([s.locality, s.city].filter(Boolean).join(', '))}${s.members ? ` · ${s.members} resident${s.members === 1 ? '' : 's'}` : ''}</small></span>
+            ${icon('arrowRight', 16)}
+          </a>`).join('')}</div>`
+      : `<div class="empty">${icon('home', 44)}<h3>${societies.length ? 'No society matches' : 'No societies yet'}</h3>
+         <p class="muted">Live in an apartment society? Add it, and once we've checked it you can invite your neighbours.</p></div>`;
+  };
+  draw();
+  $('#s-q', el).addEventListener('input', (e) => draw(e.target.value));
+  $('#s-add', el).addEventListener('click', () => requireLogin((me) => {
+    if (me.society && me.society.status !== 'rejected') {
+      navigate('/profile#society');
+      return;
+    }
+    addSocietyModal({ onDone: () => navigate('/profile#society') });
+  }, 'signup'));
 }

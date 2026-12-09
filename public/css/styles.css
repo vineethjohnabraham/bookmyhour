@@ -1057,3 +1057,7 @@ svg.ic { flex-shrink: 0; }
 .vis-grid .check small { color: var(--muted); font-size: .82rem; }
 .a-two { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
 .warn-text { color: var(--bad); }
+.explore-tabs { margin-bottom: 1rem; display: inline-flex; }
+.explore-tabs a { display: inline-flex; align-items: center; gap: .4rem; text-decoration: none; color: inherit; }
+.seg a[role="tab"] { border-radius: 999px; padding: .45rem 1.05rem; min-height: 40px; font-weight: 500; color: var(--ink-2); transition: background .2s, color .2s; }
+.seg a[role="tab"].active { background: var(--ink); color: var(--sheet); font-weight: 600; }

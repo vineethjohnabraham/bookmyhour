@@ -459,19 +459,43 @@ async function societies(body) {
   body.innerHTML = `
     <p class="muted">Each society gets its own page. Its admin adds committee members; the committee confirms who lives there, then you approve new accounts as usual (they show in Approvals as “committee approved”). Residents choose to be seen by everyone, or only by their society.</p>
     <button class="btn btn-primary" id="a-soc-new" style="margin-bottom:1rem">${icon('plus', 16)} New society</button>
-    <div class="a-list">${list.length ? list.map((s) => `
+    ${list.some((s) => s.status === 'pending') ? `<h3 class="a-sub">Added by members, waiting for you</h3>
+      <p class="muted small">Check the society is real and the member lives there (a quick call, the address, or the association's details). Approving makes it live and makes the member its society admin.</p>` : ''}
+    <div class="a-list">${list.length ? list.map((s) => s.status === 'pending' ? `
+      <div class="a-row" data-id="${s.id}">
+        <span class="session-ic">${icon('home', 20)}</span>
+        <div class="a-main">
+          <div><b>${esc(s.name)}</b> <span class="a-tag warn">New request</span></div>
+          <small>${esc([s.locality, s.city].filter(Boolean).join(', ') || 'No area given')}${s.about ? ` · “${esc(s.about)}”` : ''}</small>
+          <small>Asked by ${esc(s.requested_by_name || 'a member')}${s.requested_by_email ? ` · ${esc(s.requested_by_email)}` : ''}${s.requested_by_phone ? ` · <a href="tel:${esc(s.requested_by_phone)}">${esc(s.requested_by_phone.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2'))}</a>` : ''}${s.requested_by_flat ? ` · Flat ${esc(s.requested_by_flat)}` : ''}</small>
+        </div>
+        <div class="a-actions">
+          <button class="btn btn-sm btn-primary" data-act="approve">${icon('check', 16)} Approve</button>
+          <button class="btn btn-sm btn-danger" data-act="reject">Decline</button>
+        </div>
+      </div>` : `
       <div class="a-row ${s.active ? '' : 'is-hidden'}" data-id="${s.id}">
         <span class="session-ic">${icon('home', 20)}</span>
         <div class="a-main">
-          <div><b>${esc(s.name)}</b>${s.active ? '' : ' <span class="a-tag">Not live</span>'}${s.pending ? ` <span class="a-tag warn">${s.pending} waiting for committee</span>` : ''}</div>
-          <small>${esc([s.locality, s.city].filter(Boolean).join(', ') || 'No area set')} · ${s.members} resident${s.members === 1 ? '' : 's'} · /society/${esc(s.slug)}</small>
-          <small>${s.committee.length ? s.committee.map((c) => `${esc(c.name)} (${c.role === 'admin' ? 'admin' : 'committee'})`).join(', ') : '<span class="warn-text">No admin yet: add one so join requests get approved</span>'}</small>
+          <div><b>${esc(s.name)}</b>${s.status === 'rejected' ? ' <span class="a-tag">Declined</span>' : s.active ? '' : ' <span class="a-tag">Not live</span>'}${s.pending ? ` <span class="a-tag warn">${s.pending} waiting for committee</span>` : ''}</div>
+          <small>${esc([s.locality, s.city].filter(Boolean).join(', ') || 'No area set')} · ${s.members} resident${s.members === 1 ? '' : 's'} · /society/${esc(s.slug)}${s.requested_by_name ? ` · added by ${esc(s.requested_by_name)}` : ''}</small>
+          ${s.status === 'live' ? `<small>${s.committee.length ? s.committee.map((c) => `${esc(c.name)} (${c.role === 'admin' ? 'admin' : 'committee'})`).join(', ') : '<span class="warn-text">No admin yet: add one so join requests get approved</span>'}</small>` : ''}
         </div>
-        <div class="a-actions">
+        ${s.status === 'live' ? `<div class="a-actions">
           <a class="btn btn-sm" href="/society/${esc(s.slug)}?tab=manage">Manage</a>
           <button class="btn btn-sm" data-act="edit">${icon('edit', 16)} Edit</button>
-        </div>
-      </div>`).join('') : '<p class="muted">No societies yet. Create the first one.</p>'}</div>`;
+        </div>` : ''}
+      </div>`).join('') : '<p class="muted">No societies yet. Create the first one, or wait for members to add theirs.</p>'}</div>`;
+  body.querySelectorAll('[data-act="approve"], [data-act="reject"]').forEach((b) => b.addEventListener('click', async () => {
+    const s = list.find((x) => x.id === Number(b.closest('.a-row').dataset.id));
+    const approve = b.dataset.act === 'approve';
+    if (!approve && !(await confirmModal(`Decline ${s.name}?`, `${s.requested_by_name || 'The member'} is told we couldn't confirm it, and can reply with more details.`, { okText: 'Decline', danger: true }))) return;
+    try {
+      await api(`/admin/societies/${s.id}/decision`, { method: 'POST', body: { decision: approve ? 'approve' : 'reject' } });
+      toast(approve ? `${s.name} is live. ${s.requested_by_name || 'The member'} runs it.` : 'Declined', approve ? 'ok' : '');
+      societies(body);
+    } catch (err) { toast(err.message, 'bad'); }
+  }));
   const open = (s) => {
     const m = openModal(`<h2>${s ? `Edit ${esc(s.name)}` : 'New society'}</h2>${form(s || {})}`);
     $('#a-soc', m.el).addEventListener('submit', async (e) => {

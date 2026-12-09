@@ -89,17 +89,17 @@ export async function home(el) {
         <div class="pgrid">${members.slice(0, 6).map(memberCard).join('')}</div>
       </section>
 
-      ${societies.length ? `<section>
+      <section>
         <span class="eyebrow">Apartment societies</span>
-        <div class="sec-head"><h2>Societies on bookmyhour</h2><p>Residents book yoga, fitness, tuition, music and more with their neighbours. Each society's committee confirms who lives there.</p></div>
-        <div class="soc-grid">${societies.map((s) => `
+        <div class="sec-head"><h2>Societies on bookmyhour</h2><a class="sec-link" href="/explore?view=societies">See all ${icon('arrowRight', 17)}</a><p>Residents book yoga, fitness, tuition, music and more with their neighbours. Each society's committee confirms who lives there.</p></div>
+        ${societies.length ? `<div class="soc-grid">${societies.slice(0, 6).map((s) => `
           <a class="soc-card" href="/society/${esc(s.slug)}">
             <span class="soc-ic">${icon('home', 22)}</span>
             <span><b>${esc(s.name)}</b><small>${esc([s.locality, s.city].filter(Boolean).join(', '))}${s.members ? ` · ${s.members} resident${s.members === 1 ? '' : 's'}` : ''}</small></span>
             ${icon('arrowRight', 16)}
-          </a>`).join('')}</div>
-        <p class="muted small">Want your society here? Ask your committee to write to hello@bookmyhour.in.</p>
-      </section>` : ''}
+          </a>`).join('')}</div>` : ''}
+        <p class="muted small">${societies.length ? "Don't see yours?" : "Live in an apartment society?"} <a href="/explore?view=societies">Add your society</a>. We check it, then you invite your neighbours.</p>
+      </section>
 
       <section>
         <span class="eyebrow">How it works</span>

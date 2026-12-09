@@ -6,7 +6,7 @@ import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
 import { placeInput, wirePlace } from '../place-ui.js';
 import { practicePicker, wirePracticePicker, refreshPractices } from '../practice-ui.js';
-import { joinModal, visibilityChoice } from '../society-ui.js';
+import { joinModal, visibilityChoice, addSocietyModal } from '../society-ui.js';
 
 /**
  * Crop a picked image to a square (biased towards the top for portraits, where
@@ -462,12 +462,26 @@ async function drawSociety(box) {
       ? `<p class="muted">Live in one of these apartment societies? Join it to book your neighbours, and choose whether everyone can see you or only your society.</p>
         <div class="filter-row"><select class="input" id="soc-pick" aria-label="Society"><option value="">Choose your society…</option>${societies.map((s) => `<option value="${s.id}">${esc(s.name)}${s.locality || s.city ? ` (${esc([s.locality, s.city].filter(Boolean).join(', '))})` : ''}</option>`).join('')}</select>
         <button class="btn btn-primary" type="button" id="soc-go">Ask to join</button></div>
-        <p class="muted small">Your society isn't listed? Ask your committee to write to hello@bookmyhour.in to set it up.</p>`
-      : '<p class="muted">No apartment societies are on bookmyhour yet. Ask your committee to write to hello@bookmyhour.in to set yours up.</p>');
+        <p class="muted small">Your society isn't listed? <button type="button" class="link-btn" id="soc-add">Add your society</button> and we'll check it.</p>`
+      : `<p class="muted">Live in an apartment society? Add it to bookmyhour. Once we've checked it, you run it: choose the committee and approve neighbours as they join.</p>
+        <button class="btn btn-primary" type="button" id="soc-add">${icon('plus', 16)} Add my society</button>`);
     $('#soc-go', box)?.addEventListener('click', () => {
       const s = societies.find((x) => x.id === Number($('#soc-pick', box).value));
       if (!s) return toast('Choose your society first', 'bad');
       joinModal(s, { onDone: () => drawSociety(box) });
+    });
+    $('#soc-add', box)?.addEventListener('click', () => addSocietyModal({ onDone: () => drawSociety(box) }));
+    return;
+  }
+  // They asked to add a new society: it's with the bookmyhour team
+  if (soc.listing === 'pending') {
+    box.innerHTML = head + `
+      <p>${icon('clock', 16)} We're checking <b>${esc(soc.name)}</b>. Once it's approved it goes live and you become its society admin. We'll email you.</p>
+      <button class="btn btn-sm btn-danger" type="button" id="soc-leave">Withdraw request</button>`;
+    $('#soc-leave', box).addEventListener('click', async () => {
+      if (!(await confirmModal(`Withdraw ${soc.name}?`, "We'll stop checking it. You can add it again later.", { okText: 'Withdraw', danger: true }))) return;
+      try { const { user } = await api('/me/society/leave', { method: 'POST' }); setMe(user, state.counts); toast('Request withdrawn'); drawSociety(box); }
+      catch (err) { toast(err.message, 'bad'); }
     });
     return;
   }

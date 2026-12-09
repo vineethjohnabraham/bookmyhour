@@ -136,6 +136,8 @@ CREATE TABLE IF NOT EXISTS societies (
   locality   VARCHAR(80)   NOT NULL DEFAULT '',
   about      VARCHAR(500)  NOT NULL DEFAULT '',
   active     TINYINT(1)    NOT NULL DEFAULT 1,
+  status     VARCHAR(10)   NOT NULL DEFAULT 'live',  -- live | pending (a member asked to add it) | rejected
+  requested_by INT UNSIGNED NULL,                    -- the member who asked to add it
   created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_societies_slug (slug)
