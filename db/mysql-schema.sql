@@ -143,6 +143,19 @@ CREATE TABLE IF NOT EXISTS societies (
   UNIQUE KEY uq_societies_slug (slug)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Pictures of a society (shown on its page; the cover also on its card)
+CREATE TABLE IF NOT EXISTS society_photos (
+  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  society_id INT UNSIGNED  NOT NULL,
+  path       VARCHAR(120)  NOT NULL,                 -- /uploads/s3-ab12cd.jpg
+  caption    VARCHAR(140)  NOT NULL DEFAULT '',
+  is_cover   TINYINT(1)    NOT NULL DEFAULT 0,
+  added_by   INT UNSIGNED  NULL,
+  created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_society_photos (society_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Areas people pick as their location: city + locality ('' = the city itself)
 CREATE TABLE IF NOT EXISTS areas (
   id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,

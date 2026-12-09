@@ -75,3 +75,40 @@ export function addSocietyModal({ onDone } = {}) {
     }
   });
 }
+
+/** A society's card (home page and Explore): its cover photo, or a house icon. */
+export function societyCard(s) {
+  const cover = /^\/uploads\/[\w-]+\.jpg$/.test(s.cover || '') ? s.cover : '';
+  return `<a class="soc-card ${cover ? 'has-cover' : ''}" href="/society/${esc(s.slug)}">
+    ${cover ? `<img class="soc-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async">` : `<span class="soc-ic">${icon('home', 22)}</span>`}
+    <span class="soc-text"><b>${esc(s.name)}</b><small>${esc([s.locality, s.city].filter(Boolean).join(', '))}${s.members ? ` · ${s.members} resident${s.members === 1 ? '' : 's'}` : ''}</small></span>
+    ${icon('arrowRight', 16)}
+  </a>`;
+}
+
+/** Shrink a picked photo so its longer side is at most `max` px, keeping its shape, as a JPEG data URL. */
+export async function fitJpeg(file, max = 1600) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Please choose JPG, PNG or WebP photos');
+  if (file.size > 25 * 1024 * 1024) throw new Error(`${file.name} is over 25 MB. Please choose a smaller one.`);
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => no(new Error(`We couldn't read ${file.name}. Please try another photo.`));
+      i.src = url;
+    });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.84);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

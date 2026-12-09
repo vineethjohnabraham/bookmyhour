@@ -2,7 +2,15 @@
 // committee members. Residents join (at sign-up or from their profile) and pick who sees them:
 // everyone (public), or only approved neighbours (society). A new resident is approved by their
 // committee first, then by a site admin.
-import { one, all, run } from './db.js';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { one, all, run, uploadDir } from './db.js';
+
+const MAX_SOCIETY_PHOTOS = 12;
+const MAX_SOCIETY_PHOTO_BYTES = 3 * 1024 * 1024;
+const COVER_SQL = '(SELECT p.path FROM society_photos p WHERE p.society_id = s.id ORDER BY p.is_cover DESC, p.id LIMIT 1)';
 
 export const SOCIETY_ROLES = ['member', 'committee', 'admin'];
 export const VISIBILITY = ['public', 'society'];
@@ -78,7 +86,7 @@ export function registerSocieties(app, h) {
   // ---------- public ----------
   // Societies on the site, for the home page and the "Your society" pickers
   app.get('/api/societies', async (req, res) => {
-    const rows = await all(`SELECT s.id, s.name, s.slug, s.city, s.locality,
+    const rows = await all(`SELECT s.id, s.name, s.slug, s.city, s.locality, ${COVER_SQL} AS cover,
         (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'approved' AND u.approval = 'approved') AS members
       FROM societies s WHERE s.active = 1 AND s.status = 'live' ORDER BY s.name`);
     res.set('Cache-Control', 'public, max-age=60').json({ societies: rows.map((r) => ({ ...r, members: Number(r.members) })) });
@@ -94,7 +102,8 @@ export function registerSocieties(app, h) {
     const mgr = uid ? await manager(uid, s.id) : null;
     const resident = mine?.society_status === 'approved' || !!mgr;
     res.json({
-      society: { id: s.id, name: s.name, slug: s.slug, city: s.city, locality: s.locality, about: s.about, members: await memberCount(s.id) },
+      society: { id: s.id, name: s.name, slug: s.slug, city: s.city, locality: s.locality, about: s.about, members: await memberCount(s.id),
+        photos: await all('SELECT id, path, caption, is_cover FROM society_photos WHERE society_id = ? ORDER BY is_cover DESC, id', s.id) },
       me: { status: mine?.society_status || 'none', role: mine?.society_role || '', flat: mine?.flat || '', visibility: mine?.visibility || 'public',
         inOther: !!(me?.society_id && !mine && me.society_status !== 'rejected'), canManage: !!mgr, siteAdmin: !!mgr?.siteAdmin },
       committee: resident
@@ -213,6 +222,55 @@ export function registerSocieties(app, h) {
     res.json({ ok: true });
   });
 
+  // ---------- photos (committee and site admins) ----------
+  // A JPEG (data URL, resized in the browser) and an optional caption. The first one becomes the cover.
+  app.post('/api/societies/:id/photos', auth, express.json({ limit: '5mb' }), async (req, res) => {
+    const sid = idParam(req.params.id);
+    if (!(await manager(req.uid, sid))) fail(403, "Only this society's committee can add photos");
+    if (limited(`socphoto:${req.uid}`, 40, 60 * 60e3)) fail(429, 'Too many photos at once. Please try again later.');
+    const n = Number((await one('SELECT COUNT(*) AS n FROM society_photos WHERE society_id = ?', sid)).n);
+    if (n >= MAX_SOCIETY_PHOTOS) fail(400, `A society can have up to ${MAX_SOCIETY_PHOTOS} photos. Remove one to add another.`);
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(String(req.body?.image || ''));
+    if (!m) fail(400, 'Please choose a JPG, PNG or WebP photo');
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length > MAX_SOCIETY_PHOTO_BYTES) fail(413, 'That photo is too large. Please try a smaller one.');
+    if (buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) fail(400, "That doesn't look like a valid photo");
+    const name = `s${sid}-${crypto.randomBytes(8).toString('hex')}.jpg`;
+    fs.writeFileSync(path.join(uploadDir, name), buf);
+    await run('INSERT INTO society_photos (society_id, path, caption, is_cover, added_by) VALUES (?, ?, ?, ?, ?)',
+      sid, `/uploads/${name}`, text(req.body?.caption, 140, { label: 'Caption' }), n === 0 ? 1 : 0, req.uid);
+    res.json({ photos: await all('SELECT id, path, caption, is_cover FROM society_photos WHERE society_id = ? ORDER BY is_cover DESC, id', sid) });
+  });
+
+  // Change a caption, or make it the cover
+  app.put('/api/societies/:id/photos/:pid', auth, async (req, res) => {
+    const sid = idParam(req.params.id);
+    if (!(await manager(req.uid, sid))) fail(403, "Only this society's committee can change photos");
+    const p = await one('SELECT id FROM society_photos WHERE id = ? AND society_id = ?', idParam(req.params.pid), sid);
+    if (!p) fail(404, 'Photo not found');
+    if (typeof req.body?.caption === 'string') await run('UPDATE society_photos SET caption = ? WHERE id = ?', text(req.body.caption, 140, { label: 'Caption' }), p.id);
+    if (req.body?.cover) {
+      await run('UPDATE society_photos SET is_cover = 0 WHERE society_id = ?', sid);
+      await run('UPDATE society_photos SET is_cover = 1 WHERE id = ?', p.id);
+    }
+    res.json({ photos: await all('SELECT id, path, caption, is_cover FROM society_photos WHERE society_id = ? ORDER BY is_cover DESC, id', sid) });
+  });
+
+  app.delete('/api/societies/:id/photos/:pid', auth, async (req, res) => {
+    const sid = idParam(req.params.id);
+    if (!(await manager(req.uid, sid))) fail(403, "Only this society's committee can remove photos");
+    const p = await one('SELECT id, path, is_cover FROM society_photos WHERE id = ? AND society_id = ?', idParam(req.params.pid), sid);
+    if (!p) fail(404, 'Photo not found');
+    await run('DELETE FROM society_photos WHERE id = ?', p.id);
+    if (String(p.path).startsWith('/uploads/')) fs.rm(path.join(uploadDir, path.basename(p.path)), { force: true }, () => {});
+    // The cover went: the next photo takes over
+    if (Number(p.is_cover)) {
+      const next = await one('SELECT id FROM society_photos WHERE society_id = ? ORDER BY id LIMIT 1', sid);
+      if (next) await run('UPDATE society_photos SET is_cover = 1 WHERE id = ?', next.id);
+    }
+    res.json({ photos: await all('SELECT id, path, caption, is_cover FROM society_photos WHERE society_id = ? ORDER BY is_cover DESC, id', sid) });
+  });
+
   // Society admin: make someone committee, or back to member
   app.post('/api/societies/:id/members/:uid/role', auth, async (req, res) => {
     const sid = idParam(req.params.id);
@@ -258,7 +316,7 @@ export function registerSocieties(app, h) {
 
   app.get('/api/admin/societies', auth, async (req, res) => {
     await siteAdmin(req);
-    const rows = await all(`SELECT s.*,
+    const rows = await all(`SELECT s.*, ${COVER_SQL} AS cover,
         (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'approved') AS members,
         (SELECT COUNT(*) FROM users u WHERE u.society_id = s.id AND u.society_status = 'pending') AS pending,
         r.name AS requested_by_name, r.email AS requested_by_email, r.phone AS requested_by_phone, r.flat AS requested_by_flat

@@ -67,7 +67,7 @@ app.use(compression()); // gzip pages, scripts, styles and API replies
 app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
 const jsonSmall = express.json({ limit: '64kb' });
 // Photo uploads (your own, or an admin's for a member) carry a larger body and read it themselves.
-const isPhotoUpload = (p) => p === PHOTO_PATH || /^\/api\/admin\/users\/\d+\/photo$/.test(p);
+const isPhotoUpload = (p) => p === PHOTO_PATH || /^\/api\/admin\/users\/\d+\/photo$/.test(p) || /^\/api\/societies\/\d+\/photos$/.test(p);
 app.use((req, res, next) => (isPhotoUpload(req.path) ? next() : jsonSmall(req, res, next)));
 app.use(sessionMw);
 app.use(express.static(path.join(import.meta.dirname, 'public'), { index: false }));

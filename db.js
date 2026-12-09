@@ -328,6 +328,16 @@ const SQLITE_SCHEMA = `
     requested_by INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
+  CREATE TABLE IF NOT EXISTS society_photos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    society_id INTEGER NOT NULL,
+    path       TEXT NOT NULL,
+    caption    TEXT NOT NULL DEFAULT '',
+    is_cover   INTEGER NOT NULL DEFAULT 0,
+    added_by   INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_society_photos ON society_photos(society_id);
   CREATE TABLE IF NOT EXISTS areas (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     city       TEXT NOT NULL COLLATE NOCASE,

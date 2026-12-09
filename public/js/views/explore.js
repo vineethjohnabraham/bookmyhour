@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { state } from '../state.js';
 import { $, esc, icon, memberCard, loaderHTML, pageBand, navigate, setMeta } from '../ui.js';
 import { requireLogin } from '../auth.js';
-import { addSocietyModal } from '../society-ui.js';
+import { addSocietyModal, societyCard } from '../society-ui.js';
 
 /** Members | Societies switch at the top of Explore. */
 const viewTabs = (view) => `<div class="seg explore-tabs" role="tablist" aria-label="Explore">
@@ -107,12 +107,7 @@ async function societiesView(el) {
     const list = societies.filter((s) => !t || [s.name, s.locality, s.city].join(' ').toLowerCase().includes(t));
     $('#s-results', el).innerHTML = list.length
       ? `<p class="result-count"><b>${list.length}</b> ${list.length === 1 ? 'society' : 'societies'}</p>
-        <div class="soc-grid">${list.map((s) => `
-          <a class="soc-card" href="/society/${esc(s.slug)}">
-            <span class="soc-ic">${icon('home', 22)}</span>
-            <span><b>${esc(s.name)}</b><small>${esc([s.locality, s.city].filter(Boolean).join(', '))}${s.members ? ` · ${s.members} resident${s.members === 1 ? '' : 's'}` : ''}</small></span>
-            ${icon('arrowRight', 16)}
-          </a>`).join('')}</div>`
+        <div class="soc-grid">${list.map(societyCard).join('')}</div>`
       : `<div class="empty">${icon('home', 44)}<h3>${societies.length ? 'No society matches' : 'No societies yet'}</h3>
          <p class="muted">Live in an apartment society? Add it, and once we've checked it you can invite your neighbours.</p></div>`;
   };

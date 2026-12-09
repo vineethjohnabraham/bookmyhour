@@ -3,8 +3,10 @@
 import { api } from '../api.js';
 import { state } from '../state.js';
 import { openAuth } from '../auth.js';
-import { $, esc, icon, avatar, memberCard, pageBand, confirmModal, toast, navigate, setMeta } from '../ui.js';
-import { joinModal } from '../society-ui.js';
+import { $, esc, icon, avatar, memberCard, pageBand, openModal, confirmModal, toast, busy, navigate, setMeta } from '../ui.js';
+import { joinModal, fitJpeg } from '../society-ui.js';
+
+const PHOTO_RE = /^\/uploads\/[\w-]+\.jpg$/;
 
 const ROLE = { admin: 'Society admin', committee: 'Committee', member: 'Resident' };
 const fmtPhone = (p) => String(p || '').replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2');
@@ -21,6 +23,7 @@ export async function society(el, { match, params }) {
   el.innerHTML = `
     ${pageBand('Society', esc(s.name), `${where ? `${icon('pin', 16)} ${esc(where)} · ` : ''}${s.members} resident${s.members === 1 ? '' : 's'} on bookmyhour`)}
     <div class="container">
+      ${gallery(s, me)}
       ${s.about ? `<p class="soc-about">${esc(s.about)}</p>` : ''}
       ${resident && data.committee.length ? `<p class="muted small">Committee: ${data.committee.map((c) => `<a href="/member/${c.id}">${esc(c.name)}</a>${c.role === 'admin' ? ' (admin)' : ''}`).join(', ')}</p>` : ''}
       ${me.canManage ? `<div class="seg admin-tabs" role="tablist">
@@ -31,6 +34,7 @@ export async function society(el, { match, params }) {
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/society/${s.slug}${b.dataset.tab === 'manage' ? '?tab=manage' : ''}`, { replace: true })));
   const body = $('#soc-body', el);
+  wireGallery(el, s);
 
   if (!resident) return gate(body, s, me);
   if (tab === 'manage') return manage(body, s);
@@ -96,6 +100,9 @@ async function manage(body, s) {
       x.id !== state.me.id && (x.role === 'member' || (x.role === 'committee' && you.societyAdmin) || you.siteAdmin) ? `<button class="btn btn-sm btn-danger" data-act="remove" aria-label="Remove ${esc(x.name)} from the society">${icon('trash', 16)}</button>` : '',
     ].join(''))).join('')}</div>`;
 
+  body.insertAdjacentHTML('beforeend', '<div id="soc-photos"></div>');
+  photoManager($('#soc-photos', body), s);
+  if (location.hash === '#photos') $('#soc-photos', body).scrollIntoView({ block: 'start' });
   body.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
     const id = Number(b.closest('.a-row').dataset.id);
     const u = [...pending, ...members].find((x) => x.id === id);
@@ -116,4 +123,116 @@ async function manage(body, s) {
       manage(body, s);
     } catch (err) { toast(err.message, 'bad'); }
   }));
+}
+
+// ---------- photos ----------
+/** Cover picture and a strip of the society's other photos (everyone can see them). */
+function gallery(s, me) {
+  const photos = (s.photos || []).filter((p) => PHOTO_RE.test(p.path));
+  if (!photos.length) {
+    return me.canManage ? `<p class="soc-nophoto">${icon('camera', 18)} No photos yet. <a href="/society/${esc(s.slug)}?tab=manage#photos">Add photos of ${esc(s.name)}</a> so residents recognise it.</p>` : '';
+  }
+  const [cover, ...rest] = photos;
+  return `<div class="soc-gallery">
+    <button type="button" class="soc-hero" data-photo="0" aria-label="View photo${cover.caption ? `: ${esc(cover.caption)}` : ''}">
+      <img src="${esc(cover.path)}" alt="${esc(cover.caption || s.name)}" decoding="async">
+      ${photos.length > 1 ? `<span class="soc-count">${icon('camera', 15)} ${photos.length} photos</span>` : ''}
+    </button>
+    ${rest.length ? `<div class="soc-thumbs">${rest.slice(0, 4).map((p, i) => `
+      <button type="button" data-photo="${i + 1}" aria-label="View photo${p.caption ? `: ${esc(p.caption)}` : ''}">
+        <img src="${esc(p.path)}" alt="${esc(p.caption || '')}" loading="lazy" decoding="async">
+        ${i === 3 && rest.length > 4 ? `<span class="soc-more">+${rest.length - 4}</span>` : ''}
+      </button>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+function wireGallery(el, s) {
+  const photos = (s.photos || []).filter((p) => PHOTO_RE.test(p.path));
+  el.querySelectorAll('[data-photo]').forEach((b) => b.addEventListener('click', () => viewer(photos, Number(b.dataset.photo), s.name)));
+}
+
+/** Full-size photo with previous / next (buttons and arrow keys). */
+function viewer(photos, start, name) {
+  let i = start;
+  const m = openModal('<div class="soc-viewer"></div>', { wide: true });
+  const box = $('.soc-viewer', m.el);
+  const draw = () => {
+    const p = photos[i];
+    box.innerHTML = `<img src="${esc(p.path)}" alt="${esc(p.caption || name)}">
+      <div class="soc-viewer-bar">
+        <span>${p.caption ? esc(p.caption) : `<span class="muted">${esc(name)}</span>`}</span>
+        ${photos.length > 1 ? `<span class="soc-viewer-nav">
+          <button type="button" class="btn btn-sm" data-go="-1" aria-label="Previous photo">${icon('arrowLeft', 16)}</button>
+          <span class="muted small">${i + 1} / ${photos.length}</span>
+          <button type="button" class="btn btn-sm" data-go="1" aria-label="Next photo">${icon('arrowRight', 16)}</button></span>` : ''}
+      </div>`;
+    box.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(Number(b.dataset.go))));
+  };
+  const go = (d) => { i = (i + d + photos.length) % photos.length; draw(); };
+  const onKey = (e) => {
+    if (!document.body.contains(box)) { document.removeEventListener('keydown', onKey); return; }
+    if (e.key === 'ArrowRight') go(1);
+    if (e.key === 'ArrowLeft') go(-1);
+  };
+  document.addEventListener('keydown', onKey);
+  draw();
+}
+
+/** Committee: add photos, write captions, choose the cover, remove. */
+function photoManager(box, s) {
+  let photos = s.photos || [];
+  const MAX = 12;
+  const draw = () => {
+    box.innerHTML = `
+      <h3 class="a-sub" id="photos">Photos (${photos.length} of ${MAX})</h3>
+      <p class="muted small">Everyone can see these on the society page; the cover also shows on its card on the home page and in Explore. Gate, towers, clubhouse, garden, events: whatever makes ${esc(s.name)} recognisable.</p>
+      <div class="soc-pm">
+        ${photos.map((p) => `
+          <div class="soc-pm-item" data-pid="${p.id}">
+            <div class="soc-pm-img"><img src="${esc(p.path)}" alt="" loading="lazy">${Number(p.is_cover) ? '<span class="a-tag">Cover</span>' : ''}</div>
+            <input class="input" data-caption maxlength="140" value="${esc(p.caption)}" placeholder="Caption (optional)" aria-label="Caption">
+            <div class="soc-pm-actions">
+              ${Number(p.is_cover) ? '' : '<button type="button" class="btn btn-sm" data-cover>Make cover</button>'}
+              <button type="button" class="btn btn-sm btn-danger" data-remove aria-label="Remove photo">${icon('trash', 16)}</button>
+            </div>
+          </div>`).join('')}
+        ${photos.length < MAX ? `<label class="soc-pm-add">${icon('camera', 26)}<b>Add photos</b><small>JPG, PNG or WebP · you can pick several</small>
+          <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>` : ''}
+      </div>
+      <p class="place-status" id="pm-status" aria-live="polite"></p>`;
+    const status = $('#pm-status', box);
+    const file = $('.soc-pm-add input', box);
+    file?.addEventListener('change', async () => {
+      const files = [...file.files].slice(0, MAX - photos.length);
+      if (file.files.length > files.length) toast(`Only ${MAX - photos.length} more fit, so the rest were skipped`);
+      for (const [n, f] of files.entries()) {
+        status.innerHTML = `<span class="muted">Uploading ${n + 1} of ${files.length}…</span>`;
+        try {
+          const image = await fitJpeg(f);
+          ({ photos } = await api(`/societies/${s.id}/photos`, { method: 'POST', body: { image } }));
+        } catch (err) { toast(err.message, 'bad'); }
+      }
+      toast(files.length === 1 ? 'Photo added' : `${files.length} photos added`, 'ok');
+      s.photos = photos;
+      draw();
+    });
+    box.querySelectorAll('.soc-pm-item').forEach((item) => {
+      const pid = Number(item.dataset.pid);
+      const cap = $('[data-caption]', item);
+      cap.addEventListener('change', async () => {
+        try { ({ photos } = await api(`/societies/${s.id}/photos/${pid}`, { method: 'PUT', body: { caption: cap.value } })); s.photos = photos; toast('Caption saved', 'ok'); }
+        catch (err) { toast(err.message, 'bad'); }
+      });
+      $('[data-cover]', item)?.addEventListener('click', async () => {
+        try { ({ photos } = await api(`/societies/${s.id}/photos/${pid}`, { method: 'PUT', body: { cover: true } })); s.photos = photos; toast('Cover changed', 'ok'); draw(); }
+        catch (err) { toast(err.message, 'bad'); }
+      });
+      $('[data-remove]', item).addEventListener('click', async () => {
+        if (!(await confirmModal('Remove this photo?', 'It will no longer show on the society page.', { okText: 'Remove', danger: true }))) return;
+        try { ({ photos } = await api(`/societies/${s.id}/photos/${pid}`, { method: 'DELETE' })); s.photos = photos; toast('Removed'); draw(); }
+        catch (err) { toast(err.message, 'bad'); }
+      });
+    });
+  };
+  draw();
 }
