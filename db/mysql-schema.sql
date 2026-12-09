@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS users (
   is_demo        TINYINT(1)    NOT NULL DEFAULT 0,   -- sample account created from the admin page
   show_points    TINYINT(1)    NOT NULL DEFAULT 1,
   phone          VARCHAR(20)   NULL,                 -- private: the member and admins only (+919876543210); one account per number
-  timezone       VARCHAR(64)   NOT NULL DEFAULT '',  -- zone they see times in, e.g. Asia/Dubai ('' = India time)
+  timezone       VARCHAR(64)   NOT NULL DEFAULT '',
+  society_id     INT UNSIGNED  NULL,                 -- the apartment society they live in
+  society_role   VARCHAR(10)   NOT NULL DEFAULT '',  -- member | committee | admin
+  society_status VARCHAR(10)   NOT NULL DEFAULT '',  -- pending | approved | rejected (by their committee)
+  flat           VARCHAR(30)   NOT NULL DEFAULT '',  -- flat / house number: their committee and site admins only
+  visibility     VARCHAR(10)   NOT NULL DEFAULT 'public', -- public | society (only approved neighbours see them)  -- zone they see times in, e.g. Asia/Dubai ('' = India time)
   approval       VARCHAR(10)   NOT NULL DEFAULT 'approved', -- pending | approved | rejected (new sign-ups start as pending)
   handle         VARCHAR(30)   NULL,                -- custom page name: bookmyhour.in/<handle>
   lat            DOUBLE        NULL,                -- map position of their area (from the location search)
@@ -33,7 +38,8 @@ CREATE TABLE IF NOT EXISTS users (
   UNIQUE KEY uq_users_email (email),
   UNIQUE KEY uq_users_google (google_sub),
   UNIQUE KEY uq_users_handle (handle),
-  UNIQUE KEY uq_users_phone (phone)
+  UNIQUE KEY uq_users_phone (phone),
+  KEY idx_users_society (society_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS skills (
@@ -121,6 +127,20 @@ CREATE TABLE IF NOT EXISTS messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- One-time tokens for email verification and password reset (only a SHA-256 hash is stored)
+-- Apartment societies. Created by site admins; residents join and their committee approves them.
+CREATE TABLE IF NOT EXISTS societies (
+  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  name       VARCHAR(80)   NOT NULL,
+  slug       VARCHAR(40)   NOT NULL,                 -- bookmyhour.in/society/<slug>
+  city       VARCHAR(60)   NOT NULL DEFAULT '',
+  locality   VARCHAR(80)   NOT NULL DEFAULT '',
+  about      VARCHAR(500)  NOT NULL DEFAULT '',
+  active     TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_societies_slug (slug)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Areas people pick as their location: city + locality ('' = the city itself)
 CREATE TABLE IF NOT EXISTS areas (
   id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,

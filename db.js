@@ -115,6 +115,11 @@ async function mysqlImpl() {
         "SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'uq_users_phone'");
       if (!Number(idx.n)) await addPhoneKey(() => pool.query('ALTER TABLE users ADD UNIQUE KEY uq_users_phone (phone)'),
         async () => (await pool.query('SELECT phone, GROUP_CONCAT(id) AS ids FROM users WHERE phone IS NOT NULL GROUP BY phone HAVING COUNT(*) > 1'))[0]);
+      if (!has.has('users.society_id')) {
+        await pool.query(`ALTER TABLE users ADD COLUMN society_id INT UNSIGNED NULL, ADD COLUMN society_role VARCHAR(10) NOT NULL DEFAULT '',
+          ADD COLUMN society_status VARCHAR(10) NOT NULL DEFAULT '', ADD COLUMN flat VARCHAR(30) NOT NULL DEFAULT '',
+          ADD COLUMN visibility VARCHAR(10) NOT NULL DEFAULT 'public', ADD KEY idx_users_society (society_id)`);
+      }
       if (!has.has('users.timezone')) {
         await pool.query("ALTER TABLE users ADD COLUMN timezone VARCHAR(64) NOT NULL DEFAULT ''");
       }
@@ -191,6 +196,11 @@ async function sqliteImpl() {
       if (!userCols.includes('phone')) db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
       await addPhoneKey(() => db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone ON users(phone) WHERE phone <> ''"),
         () => db.prepare("SELECT phone, GROUP_CONCAT(id) AS ids FROM users WHERE phone <> '' GROUP BY phone HAVING COUNT(*) > 1").all());
+      if (!userCols.includes('society_id')) {
+        db.exec(`ALTER TABLE users ADD COLUMN society_id INTEGER; ALTER TABLE users ADD COLUMN society_role TEXT NOT NULL DEFAULT '';
+          ALTER TABLE users ADD COLUMN society_status TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN flat TEXT NOT NULL DEFAULT '';
+          ALTER TABLE users ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public';`);
+      }
       if (!userCols.includes('timezone')) db.exec("ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT ''");
       if (!userCols.includes('show_points')) db.exec('ALTER TABLE users ADD COLUMN show_points INTEGER NOT NULL DEFAULT 1');
       if (!userCols.includes('approval')) db.exec("ALTER TABLE users ADD COLUMN approval TEXT NOT NULL DEFAULT 'approved'");
@@ -240,6 +250,11 @@ const SQLITE_SCHEMA = `
     show_points   INTEGER NOT NULL DEFAULT 1,
     phone         TEXT NOT NULL DEFAULT '',
     timezone      TEXT NOT NULL DEFAULT '',
+    society_id    INTEGER,
+    society_role  TEXT NOT NULL DEFAULT '',
+    society_status TEXT NOT NULL DEFAULT '',
+    flat          TEXT NOT NULL DEFAULT '',
+    visibility    TEXT NOT NULL DEFAULT 'public',
     handle        TEXT,
     lat           REAL,
     lng           REAL,
@@ -295,6 +310,16 @@ const SQLITE_SCHEMA = `
     body       TEXT NOT NULL,
     kind       TEXT NOT NULL DEFAULT 'text',
     is_read    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  );
+  CREATE TABLE IF NOT EXISTS societies (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    slug       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    city       TEXT NOT NULL DEFAULT '',
+    locality   TEXT NOT NULL DEFAULT '',
+    about      TEXT NOT NULL DEFAULT '',
+    active     INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS areas (

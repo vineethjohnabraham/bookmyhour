@@ -14,20 +14,20 @@ export async function adminPage(el, { params }) {
       <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
     return;
   }
-  const tab = ['overview', 'approvals', 'people', 'bookings', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tab = ['overview', 'approvals', 'people', 'bookings', 'societies', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
   const { users: waiting } = await api('/admin/approvals');
   el.innerHTML = `
     ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
-        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
+        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['societies', 'Societies'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
           .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}${k === 'approvals' && waiting.length ? `<span class="count" aria-label="${waiting.length} waiting">${waiting.length}</span>` : ''}</button>`).join('')}
       </div>
       <div id="admin-body" class="admin-body"></div>
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
   const body = $('#admin-body', el);
-  await ({ overview, approvals, people, bookings, practices, areas, samples })[tab](body);
+  await ({ overview, approvals, people, bookings, societies, practices, areas, samples })[tab](body);
 }
 
 // ---------------------------------------------------------------- overview
@@ -143,8 +143,9 @@ async function approvals(body, show = 'pending') {
       <div class="a-row" data-id="${u.id}">
         ${avatar(u, 'md')}
         <div class="a-main">
-          <div><b>${esc(u.name)}</b>${u.email_verified ? '<span class="a-tag">Email confirmed</span>' : '<span class="a-tag warn">Email not confirmed</span>'}</div>
-          <small>${esc(u.email)}${u.phone ? ` · <a href="tel:${esc(u.phone)}">${esc(fmtPhone(u.phone))}</a>` : ''}</small>
+          <div><b>${esc(u.name)}</b>${u.email_verified ? '<span class="a-tag">Email confirmed</span>' : '<span class="a-tag warn">Email not confirmed</span>'}${u.society_name
+            ? ({ approved: `<span class="a-tag">${esc(u.society_name)}: committee approved</span>`, pending: `<span class="a-tag warn">${esc(u.society_name)}: waiting for committee</span>`, rejected: `<span class="a-tag warn">${esc(u.society_name)}: committee declined</span>` })[u.society_status] || '' : ''}</div>
+          <small>${esc(u.email)}${u.phone ? ` · <a href="tel:${esc(u.phone)}">${esc(fmtPhone(u.phone))}</a>` : ''}${u.flat ? ` · Flat ${esc(u.flat)}` : ''}</small>
           <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner${u.interests ? ` (${esc(cat(u.interests.split(',')[0]).name)})` : ''}${u.skill_count ? `, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : ''}` : 'Member, here to book'} · joined ${joined(u.created_at)}</small>
           ${u.tagline ? `<small>“${esc(u.tagline)}”</small>` : ''}
         </div>
@@ -438,6 +439,55 @@ async function practices(body) {
       try { await api(`/admin/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Removed'); practices(body); } catch (err) { toast(err.message, 'bad'); }
     }
   }));
+}
+
+// ---------------------------------------------------------------- societies
+async function societies(body) {
+  const { societies: list } = await api('/admin/societies');
+  const form = (s = {}) => `
+    <form id="a-soc" novalidate><div class="form-error" hidden></div>
+      <label class="field"><span>Society name</span><input name="name" maxlength="80" value="${esc(s.name || '')}" placeholder="e.g. Prestige Lakeside Habitat" required></label>
+      <div class="a-two">
+        <label class="field"><span>Area</span><input name="locality" maxlength="80" value="${esc(s.locality || '')}" placeholder="e.g. Varthur"></label>
+        <label class="field"><span>City</span><input name="city" maxlength="60" value="${esc(s.city || '')}" placeholder="e.g. Bengaluru"></label>
+      </div>
+      <label class="field"><span>About <small>(optional, shown on the society page)</small></span><textarea name="about" maxlength="500" style="min-height:70px">${esc(s.about || '')}</textarea></label>
+      <label class="field"><span>${s.id ? 'Add a society admin' : 'Society admin'} <small>(their bookmyhour email; they then choose the committee)</small></span><input name="adminEmail" type="email" placeholder="secretary@example.com"></label>
+      ${s.id ? `<label class="check" style="margin-bottom:1rem"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> Live (shown on the home page, residents can join)</label>` : ''}
+      <button class="btn btn-primary btn-block" type="submit">${s.id ? 'Save' : 'Create society'}</button>
+    </form>`;
+  body.innerHTML = `
+    <p class="muted">Each society gets its own page. Its admin adds committee members; the committee confirms who lives there, then you approve new accounts as usual (they show in Approvals as “committee approved”). Residents choose to be seen by everyone, or only by their society.</p>
+    <button class="btn btn-primary" id="a-soc-new" style="margin-bottom:1rem">${icon('plus', 16)} New society</button>
+    <div class="a-list">${list.length ? list.map((s) => `
+      <div class="a-row ${s.active ? '' : 'is-hidden'}" data-id="${s.id}">
+        <span class="session-ic">${icon('home', 20)}</span>
+        <div class="a-main">
+          <div><b>${esc(s.name)}</b>${s.active ? '' : ' <span class="a-tag">Not live</span>'}${s.pending ? ` <span class="a-tag warn">${s.pending} waiting for committee</span>` : ''}</div>
+          <small>${esc([s.locality, s.city].filter(Boolean).join(', ') || 'No area set')} · ${s.members} resident${s.members === 1 ? '' : 's'} · /society/${esc(s.slug)}</small>
+          <small>${s.committee.length ? s.committee.map((c) => `${esc(c.name)} (${c.role === 'admin' ? 'admin' : 'committee'})`).join(', ') : '<span class="warn-text">No admin yet: add one so join requests get approved</span>'}</small>
+        </div>
+        <div class="a-actions">
+          <a class="btn btn-sm" href="/society/${esc(s.slug)}?tab=manage">Manage</a>
+          <button class="btn btn-sm" data-act="edit">${icon('edit', 16)} Edit</button>
+        </div>
+      </div>`).join('') : '<p class="muted">No societies yet. Create the first one.</p>'}</div>`;
+  const open = (s) => {
+    const m = openModal(`<h2>${s ? `Edit ${esc(s.name)}` : 'New society'}</h2>${form(s || {})}`);
+    $('#a-soc', m.el).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const payload = { name: f.name.value, locality: f.locality.value, city: f.city.value, about: f.about.value, adminEmail: f.adminEmail.value.trim(), ...(s && { active: f.active.checked }) };
+      try {
+        await api(s ? `/admin/societies/${s.id}` : '/admin/societies', { method: s ? 'PUT' : 'POST', body: payload });
+        m.close();
+        toast(s ? 'Saved' : 'Society created', 'ok');
+        societies(body);
+      } catch (err) { const box = $('.form-error', f); box.textContent = err.message; box.hidden = false; }
+    });
+  };
+  $('#a-soc-new', body).addEventListener('click', () => open(null));
+  body.querySelectorAll('[data-act="edit"]').forEach((b) => b.addEventListener('click', () => open(list.find((x) => x.id === Number(b.closest('.a-row').dataset.id)))));
 }
 
 // ---------------------------------------------------------------- areas

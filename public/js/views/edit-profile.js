@@ -6,6 +6,7 @@ import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
 import { placeInput, wirePlace } from '../place-ui.js';
 import { practicePicker, wirePracticePicker, refreshPractices } from '../practice-ui.js';
+import { joinModal, visibilityChoice } from '../society-ui.js';
 
 /**
  * Crop a picked image to a square (biased towards the top for portraits, where
@@ -70,7 +71,7 @@ export async function editProfile(el) {
           </div>
         </div>
         <label class="field"><span>Name</span><input name="name" value="${esc(me.name)}" maxlength="60" required></label>
-        <label class="field"><span>Mobile number <small>(private: only you and the site admin see it)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(fmtPhone(me.phone))}" placeholder="e.g. 98765 43210" ${me.phone ? 'required' : ''}></label>
+        <label class="field"><span>Mobile number <small>(private: only you, the site admin, and your society committee see it)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(fmtPhone(me.phone))}" placeholder="e.g. 98765 43210" ${me.phone ? 'required' : ''}></label>
         <label class="field"><span>Tagline</span><input name="tagline" value="${esc(me.tagline)}" maxlength="120" placeholder="e.g. Certified yoga teacher · Gentle classes for all ages"></label>
         <label class="field"><span>About you</span><textarea name="bio" maxlength="1500" placeholder="Your story, experience and what people can expect.">${esc(me.bio)}</textarea></label>
         <div class="field"><span>Your area</span>${placeInput({ value: [me.locality, me.city].filter(Boolean).join(', ') })}</div>
@@ -91,6 +92,7 @@ export async function editProfile(el) {
       </form>
 
       <div style="display:grid;gap:1.5rem">
+        <div class="panel" id="society"><div class="panel-head"><h2>Your society</h2>${icon('home', 22)}</div><p class="muted">Loading…</p></div>
         <div class="panel points-panel" id="points"><div class="panel-head"><h2>Your points</h2>${icon('trophy', 22)}</div><p class="muted">Loading…</p></div>
         <div class="panel" id="page-link">
           <div class="panel-head"><h2>Your page link</h2>${icon('globe', 22)}</div>
@@ -253,6 +255,7 @@ export async function editProfile(el) {
 
   // ----- points -----
   drawPoints($('#points', el));
+  drawSociety($('#society', el));
 
   // ----- calendar -----
   const calBox = $('#calendar', el);
@@ -445,4 +448,50 @@ export async function drawPoints(box) {
   } catch (e) {
     box.querySelector('p').textContent = e.message;
   }
+}
+
+/** "Your society": join one, change flat number or who sees you, or leave. */
+async function drawSociety(box) {
+  const head = box.querySelector('.panel-head').outerHTML;
+  const me = state.me;
+  const soc = me.society;
+  let societies = [];
+  try { ({ societies } = await api('/societies')); } catch { /* shown below */ }
+  if (!soc || soc.status === 'rejected') {
+    box.innerHTML = head + (soc?.status === 'rejected' ? `<p class="place-status bad">The ${esc(soc.name)} committee couldn't confirm you. Speak to them, then ask again.</p>` : '') + (societies.length
+      ? `<p class="muted">Live in one of these apartment societies? Join it to book your neighbours, and choose whether everyone can see you or only your society.</p>
+        <div class="filter-row"><select class="input" id="soc-pick" aria-label="Society"><option value="">Choose your society…</option>${societies.map((s) => `<option value="${s.id}">${esc(s.name)}${s.locality || s.city ? ` (${esc([s.locality, s.city].filter(Boolean).join(', '))})` : ''}</option>`).join('')}</select>
+        <button class="btn btn-primary" type="button" id="soc-go">Ask to join</button></div>
+        <p class="muted small">Your society isn't listed? Ask your committee to write to hello@bookmyhour.in to set it up.</p>`
+      : '<p class="muted">No apartment societies are on bookmyhour yet. Ask your committee to write to hello@bookmyhour.in to set yours up.</p>');
+    $('#soc-go', box)?.addEventListener('click', () => {
+      const s = societies.find((x) => x.id === Number($('#soc-pick', box).value));
+      if (!s) return toast('Choose your society first', 'bad');
+      joinModal(s, { onDone: () => drawSociety(box) });
+    });
+    return;
+  }
+  const role = { admin: 'Society admin', committee: 'Committee member', member: 'Resident' }[soc.role] || 'Resident';
+  box.innerHTML = head + `
+    <p>${soc.status === 'approved'
+      ? `${icon('check', 16)} <b>${esc(soc.name)}</b> · ${role} · <a href="/society/${esc(soc.slug)}">Open society page</a>`
+      : `${icon('clock', 16)} <b>${esc(soc.name)}</b> · waiting for the committee to confirm you`}</p>
+    <form id="soc-form" novalidate>
+      <label class="field"><span>Flat or house number <small>(only your committee and the site admin see it)</small></span><input name="flat" maxlength="30" value="${esc(me.flat)}" placeholder="e.g. B-1204"></label>
+      ${visibilityChoice(me.visibility)}
+      <div class="place-add-actions"><button class="btn btn-primary btn-sm" type="submit">Save</button>${soc.role === 'admin' && soc.status === 'approved' ? '' : '<button class="btn btn-sm btn-danger" type="button" id="soc-leave">Leave society</button>'}</div>
+    </form>`;
+  $('#soc-form', box).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const { user } = await api('/me/society', { method: 'PUT', body: { flat: e.target.flat.value, visibility: e.target.visibility.value } });
+      setMe(user, state.counts);
+      toast(user.visibility === 'society' ? `Saved. Only ${soc.name} residents can see you now.` : 'Saved. Everyone can see you.', 'ok');
+    } catch (err) { toast(err.message, 'bad'); }
+  });
+  $('#soc-leave', box)?.addEventListener('click', async () => {
+    if (!(await confirmModal(`Leave ${soc.name}?`, 'You stay on bookmyhour and everyone can see you again. You can ask to join again later.', { okText: 'Leave', danger: true }))) return;
+    try { const { user } = await api('/me/society/leave', { method: 'POST' }); setMe(user, state.counts); toast('You left the society'); drawSociety(box); }
+    catch (err) { toast(err.message, 'bad'); }
+  });
 }

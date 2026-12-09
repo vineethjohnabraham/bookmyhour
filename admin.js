@@ -288,7 +288,8 @@ export function registerAdmin(app, h) {
     const show = req.query.show === 'rejected' ? 'rejected' : 'pending';
     const users = await all(`
       SELECT u.id, u.name, u.email, u.phone, u.city, u.locality, u.tagline, u.interests, u.is_provider, u.email_verified, u.photo, u.avatar_hue, u.handle, u.created_at,
-        (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count
+        (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count,
+        u.flat, u.society_status, (SELECT name FROM societies so WHERE so.id = u.society_id) AS society_name
       FROM users u WHERE u.approval = ? ORDER BY u.id ${show === 'pending' ? 'ASC' : 'DESC'} LIMIT 500`, show);
     res.json({ users });
   });

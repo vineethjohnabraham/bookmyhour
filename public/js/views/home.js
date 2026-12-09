@@ -5,8 +5,9 @@ import { $, esc, icon, avatar, memberCard, cat, money, stars, navigate } from '.
 import { art } from '../art.js';
 
 export async function home(el) {
-  const [{ members }, { reviews }, { pages: popular }] = await Promise.all([
+  const [{ members }, { reviews }, { pages: popular }, { societies }] = await Promise.all([
     api('/members?type=providers'), api('/reviews/featured'), api('/landing/popular').catch(() => ({ pages: [] })),
+    api('/societies').catch(() => ({ societies: [] })),
   ]);
   const { categories, cities } = state.meta;
   const countFor = (id) => members.filter((m) => m.skills.some((s) => s.category === id)).length;
@@ -87,6 +88,18 @@ export async function home(el) {
         </div>
         <div class="pgrid">${members.slice(0, 6).map(memberCard).join('')}</div>
       </section>
+
+      ${societies.length ? `<section>
+        <span class="eyebrow">Apartment societies</span>
+        <div class="sec-head"><h2>Societies on bookmyhour</h2><p>Residents book yoga, fitness, tuition, music and more with their neighbours. Each society's committee confirms who lives there.</p></div>
+        <div class="soc-grid">${societies.map((s) => `
+          <a class="soc-card" href="/society/${esc(s.slug)}">
+            <span class="soc-ic">${icon('home', 22)}</span>
+            <span><b>${esc(s.name)}</b><small>${esc([s.locality, s.city].filter(Boolean).join(', '))}${s.members ? ` · ${s.members} resident${s.members === 1 ? '' : 's'}` : ''}</small></span>
+            ${icon('arrowRight', 16)}
+          </a>`).join('')}</div>
+        <p class="muted small">Want your society here? Ask your committee to write to hello@bookmyhour.in.</p>
+      </section>` : ''}
 
       <section>
         <span class="eyebrow">How it works</span>

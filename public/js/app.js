@@ -13,6 +13,7 @@ import { resetPassword, verifyEmail, resendVerification } from './views/account.
 import { privacy, terms } from './views/legal.js';
 import { adminPage } from './views/admin.js';
 import { landing } from './views/landing.js';
+import { society } from './views/society.js';
 
 // [pattern, view, page title, description] — titles help search engines and shared links.
 const routes = [
@@ -26,6 +27,7 @@ const routes = [
   [/^\/verify$/, verifyEmail, 'Confirm email'],
   [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information.'],
   [/^\/admin$/, adminPage, 'Admin'],
+  [/^\/society\/([a-z0-9-]+)$/, society, 'Society'],
   [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
   // Local search pages: /yoga-classes, /yoga-classes/bengaluru(/hennur), /city/bengaluru, /practice/pottery-classes/…
   [/^\/(?:practice\/[a-z0-9-]+|personal-trainers|mentors|yoga-classes|tarot-readers|sound-healing|meditation-classes|reiki-healers|dance-classes|classes|city)(?:\/[a-z0-9-]+){0,2}$/, landing, 'Find a practitioner'],
@@ -141,6 +143,7 @@ function renderNav() {
         <div class="menu-pop">
           <a href="/member/${state.me.id}">${icon('eye', 18)} View my public profile</a>
           <a href="/profile">${icon('edit', 18)} Edit profile & skills</a>
+          ${state.me.society?.status === 'approved' ? `<a href="/society/${esc(state.me.society.slug)}">${icon('home', 18)} ${esc(state.me.society.name)}</a>` : ''}
           <a href="/bookings">${icon('calendar', 18)} My bookings</a>
           <a href="/messages">${icon('message', 18)} Messages</a>
           ${state.me.is_admin && !state.me.acting_as ? `<a href="/admin">${icon('lock', 18)} Admin</a>` : ''}

@@ -4,8 +4,9 @@ import { $, esc, icon, openModal, toast, busy, navigate } from './ui.js';
 import { handleInput, wireHandle } from './handle-ui.js';
 import { placeInput, wirePlace } from './place-ui.js';
 import { practicePicker, wirePracticePicker, refreshPractices } from './practice-ui.js';
+import { visibilityChoice } from './society-ui.js';
 
-export function openAuth(mode = 'login', { onDone } = {}) {
+export function openAuth(mode = 'login', { onDone, society = null } = {}) {
   const m = openModal(`
     <div id="auth-main">
       <h2 id="auth-title"></h2>
@@ -20,12 +21,21 @@ export function openAuth(mode = 'login', { onDone } = {}) {
         </div>
         <label class="field"><span id="id-label">Email</span><input name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" required></label>
         <div data-only="signup">
-          <label class="field"><span>Mobile number <small>(private, never shown on your page)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 98765 43210"></label>
+          <label class="field"><span>Mobile number <small>(private: only you, the site admin, and your society committee if you join one)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 98765 43210"></label>
         </div>
         <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></label>
         <p data-only="login" style="margin:-.5rem 0 1rem;text-align:right"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></p>
         <div data-only="signup">
           <div class="field"><span>Your area <small>(so people nearby can find you)</small></span>${placeInput()}</div>
+          <div id="soc-signup" hidden>
+            <label class="field"><span>Your apartment society <small>(optional, if it's on bookmyhour)</small></span>
+              <select class="input" name="societyId"><option value="">I don't live in one of these</option></select></label>
+            <div id="soc-more" hidden>
+              <label class="field"><span>Flat or house number <small>(only your committee and the site admin see it)</small></span><input name="flat" maxlength="30" placeholder="e.g. B-1204"></label>
+              ${visibilityChoice('public')}
+              <p class="muted small" style="margin:-.4rem 0 1rem">Your society's committee confirms you live there, then the bookmyhour team checks your account.</p>
+            </div>
+          </div>
           <p class="label">I'm here to</p>
           <div class="toggle-grid" style="margin-bottom:1.2rem">
             <label class="check"><input type="radio" name="goal" value="learn" checked> ${icon('calendar', 18)} Book sessions</label>
@@ -86,6 +96,16 @@ export function openAuth(mode = 'login', { onDone } = {}) {
   const offerBox = $('#offer-practice', form);
   form.querySelectorAll('input[name=goal]').forEach((r) => r.addEventListener('change', () => { offerBox.hidden = form.goal.value !== 'offer'; }));
   const handleState = wireHandle(form, { nameInput: form.name, optional: true });
+  // Societies on the site (only shown when there are some)
+  const socBox = $('#soc-signup', form);
+  const socMore = $('#soc-more', form);
+  api('/societies').then(({ societies }) => {
+    if (!societies.length) return;
+    form.societyId.insertAdjacentHTML('beforeend', societies.map((s) => `<option value="${s.id}" ${Number(society) === s.id ? 'selected' : ''}>${esc(s.name)}${s.locality || s.city ? ` (${esc([s.locality, s.city].filter(Boolean).join(', '))})` : ''}</option>`).join(''));
+    socBox.hidden = false;
+    socMore.hidden = !form.societyId.value;
+  }).catch(() => {});
+  form.societyId.addEventListener('change', () => { socMore.hidden = !form.societyId.value; });
 
   // ----- forgot password -----
   const forgot = $('#forgot-form', m.el);
@@ -134,6 +154,8 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       const loc = placeState();
       if (loc.pending) { errBox.textContent = 'Please choose your area from the list (or add it there as a new area), or leave it empty.'; errBox.hidden = false; return; }
       if (loc.place) f.place = loc.place;
+      if (f.societyId && !String(f.flat || '').trim()) { errBox.textContent = 'Please enter your flat or house number, so your society committee can confirm you'; errBox.hidden = false; return; }
+      if (!f.societyId) { delete f.flat; delete f.visibility; }
       delete f.practice;
       if (f.goal === 'offer') {
         const pr = practiceState();
@@ -156,7 +178,9 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       setMe(r.user, r.counts);
       m.close();
       if (mode === 'signup') {
-        toast(`Welcome aboard, ${r.user.name.split(' ')[0]}! We'll review your account shortly. Meanwhile, please confirm your email from the link we sent.`, 'ok', 8000);
+        toast(r.user.society
+          ? `Welcome aboard, ${r.user.name.split(' ')[0]}! Your ${r.user.society.name} committee will confirm you, then we'll review your account. Meanwhile, please confirm your email from the link we sent.`
+          : `Welcome aboard, ${r.user.name.split(' ')[0]}! We'll review your account shortly. Meanwhile, please confirm your email from the link we sent.`, 'ok', 9000);
         if (r.user.is_provider) { navigate('/profile'); return; }
       } else {
         toast(`Welcome back, ${r.user.name.split(' ')[0]}`, 'ok');

@@ -46,6 +46,7 @@ export async function profile(el, { match, params, signal }) {
           ${pts && pts.points > 0 ? `<p class="lvl-line"><span class="lvl lvl-${pts.level.toLowerCase()}">${icon('trophy', 15)} ${pts.level}</span> <span class="muted small">${pts.sessions} session${pts.sessions === 1 ? '' : 's'} completed${isMe && !m.show_points ? ' · only you can see your points' : ''}</span></p>` : ''}
           <div class="pmeta">
             ${place(m) ? `<span>${icon('pin', 16)} ${place(m)}</span>` : ''}
+            ${m.society ? `<span>${icon('home', 16)} <a href="/society/${esc(m.society.slug)}">${esc(m.society.name)}</a>${m.society_only ? ' · society only' : ''}</span>` : ''}
             ${m.languages ? `<span>${icon('globe', 16)} ${esc(m.languages)}</span>` : ''}
             ${m.more ? `<span><a class="more-link" href="${esc(m.more.href)}">${icon('users', 16)} ${esc(m.more.label)}</a></span>` : ''}
           </div>

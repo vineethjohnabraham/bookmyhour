@@ -24,6 +24,7 @@ import { cleanTz, localWhen } from './tz.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { ensureAreas, findAreas, rememberAreas, listCities, addArea, STATES } from './areas.js';
+import { registerSocieties, viewerOf, visibleTo, canSee } from './societies.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect, mailLog, readMailLog } from './mailer.js';
@@ -123,8 +124,11 @@ const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM user
 const getMe = async (id) => {
   const u = await getUser(id);
   if (u) {
-    const p = await one('SELECT email, email_verified, approval, phone, timezone FROM users WHERE id = ?', id);
+    const p = await one('SELECT email, email_verified, approval, phone, timezone, society_id, society_role, society_status, flat, visibility FROM users WHERE id = ?', id);
     u.email = p.email;
+    u.visibility = p.visibility || 'public';
+    u.flat = p.flat || '';
+    u.society = p.society_id ? { ...(await one('SELECT id, name, slug FROM societies WHERE id = ?', p.society_id)), role: p.society_role, status: p.society_status } : null;
     u.timezone = p.timezone || '';
     u.phone = p.phone || '';
     u.approval = p.approval || 'approved';
@@ -319,6 +323,32 @@ function notifyNewMember(u) {
   })().catch(mailError);
 }
 
+/** A new resident asked to join a society at sign-up: tell its committee (the site admin hears once they approve). */
+function notifySocietyJoin(userId, societyId) {
+  (async () => {
+    const u = await one('SELECT name, email, phone, flat FROM users WHERE id = ?', userId);
+    const s = await one('SELECT name, slug FROM societies WHERE id = ?', societyId);
+    const to = (await all("SELECT email FROM users WHERE society_id = ? AND society_status = 'approved' AND society_role IN ('committee', 'admin')", societyId)).map((r) => r.email);
+    if (!to.length) { mailLog(`SKIPPED  join request for ${s.name} from ${u.email}: the society has no committee yet`); return; }
+    await sendMail({
+      to: to.join(', '), subject: `Join request for ${s.name}: ${u.name}`,
+      ...layout({
+        heading: `${u.name} wants to join ${s.name}`,
+        intro: [`Name: ${u.name}`, `Flat: ${u.flat || 'not given'}`, `Mobile: ${u.phone ? formatPhone(u.phone) : 'not given'}`, `Email: ${u.email}`, '',
+          'Please check they live in your society, then approve or decline them on your society page.'].join('\n'),
+        button: 'Review the request', url: `${APP_URL}/society/${s.slug}?tab=manage`,
+        outro: `You get this email because you're on the committee of ${s.name} on bookmyhour.in.`,
+      }),
+    });
+  })().catch(mailError);
+}
+
+/** A committee approved a new resident whose account still needs the site admin's approval. */
+function notifyCommitteeApproved(u, s, byName) {
+  notifyNewMember({ id: u.id, name: u.name, email: u.email, phone: u.phone, city: u.city, locality: u.locality, isProvider: !!u.is_provider,
+    method: `Email and password · approved by the ${s.name} committee (${byName})`, pending: true });
+}
+
 // Site owner alert for every booking request: who asked whom, for which session and when.
 function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, howOften }) {
   if (!alertEmails().length) {
@@ -379,7 +409,7 @@ app.get('/api/meta', async (req, res) => {
     today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
     demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
     stats: {
-      members: (await one(`SELECT COUNT(*) AS n FROM users WHERE ${LIVE}`)).n,
+      members: (await one(`SELECT COUNT(*) AS n FROM users WHERE ${LIVE} AND visibility = 'public'`)).n,
       providers: (await one('SELECT COUNT(DISTINCT user_id) AS n FROM skills WHERE active = 1')).n,
       skills: (await one('SELECT COUNT(*) AS n FROM skills WHERE active = 1')).n,
       cities: (await one("SELECT COUNT(DISTINCT city) AS n FROM users WHERE city <> ''")).n,
@@ -398,6 +428,12 @@ app.post('/api/auth/signup', async (req, res) => {
   await phoneFree(phone);
   const password = newPassword(b.password);
   const timezone = cleanTz(b.timezone);
+  // Their apartment society, if they live in one on the site: their committee approves them first
+  const societyId = Number(b.societyId) || null;
+  if (societyId && !(await one('SELECT 1 FROM societies WHERE id = ? AND active = 1', societyId))) fail(400, 'Please choose your society from the list');
+  const flat = societyId ? text(b.flat, 30, { label: 'Flat number' }) : '';
+  if (societyId && !flat) fail(400, 'Please enter your flat or house number, so your committee can confirm you');
+  const visibility = societyId && b.visibility === 'society' ? 'society' : 'public';
   const place = readPlace(b);
   const { city, locality } = place || { city: '', locality: '' };
   // "What do you offer?" for people joining to offer sessions: an existing practice or a new one
@@ -417,13 +453,20 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone, timezone, society_id, society_role, society_status, flat, visibility) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved', phone, timezone,
+    societyId, societyId ? 'member' : '', societyId ? 'pending' : '', flat, visibility,
   ).catch(dupPhone).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
   sendVerifyEmail({ id, name, email }).catch(mailError);
-  notifyNewMember({ id, name, email, phone, city, locality, isProvider: !!b.is_provider, method: 'Email and password', pending: needsApproval() });
+  if (societyId) {
+    // Committee first: they're told now; the site admin is told once the committee approves
+    await run("UPDATE users SET society_status = 'pending' WHERE id = ?", id);
+    notifySocietyJoin(id, societyId);
+  } else {
+    notifyNewMember({ id, name, email, phone, city, locality, isProvider: !!b.is_provider, method: 'Email and password', pending: needsApproval() });
+  }
   res.status(201).json({ user: await getMe(id), counts: { unread: 0, pending: 0 } });
 });
 
@@ -647,8 +690,8 @@ app.put('/api/me/handle', auth, async (req, res) => {
 });
 
 app.get('/api/members/by-handle/:handle', async (req, res) => {
-  const u = await one('SELECT id FROM users WHERE handle = ?', String(req.params.handle).toLowerCase());
-  if (!u) fail(404, 'No one has that page name');
+  const u = await one('SELECT id, approval, visibility, society_id, society_status FROM users WHERE handle = ?', String(req.params.handle).toLowerCase());
+  if (!u || !canSee(await viewerOf(req.session.userId, getMe), u)) fail(404, 'No one has that page name');
   res.json({ id: u.id });
 });
 
@@ -664,7 +707,13 @@ app.get('/api/members', async (req, res) => {
   const mode = String(req.query.mode || '');
   const type = String(req.query.type || 'all');
 
-  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE email <> ? AND ${LIVE} ORDER BY created_at DESC`, SUPERADMIN_EMAIL)).map(shapeUser);
+  const viewer = await viewerOf(req.session.userId, getMe);
+  const [vis, visArg] = visibleTo(viewer);
+  // A society page: only its approved residents, and only for them (and site admins)
+  const sid = Number(req.query.society) || 0;
+  if (sid && !viewer.isAdmin && Number(viewer.societyId) !== sid) fail(403, 'Only residents of this society can see its members');
+  const users = (await all(`SELECT ${USER_COLS}, ${RATING_COLS} FROM users WHERE email <> ? AND ${vis}${sid ? " AND society_id = ? AND society_status = 'approved'" : ''} ORDER BY created_at DESC`,
+    SUPERADMIN_EMAIL, visArg, ...(sid ? [sid] : []))).map(shapeUser);
   const skillsByUser = new Map();
   for (const s of await all('SELECT id, user_id, category, title, price, duration, mode FROM skills WHERE active = 1 ORDER BY price')) {
     if (!skillsByUser.has(s.user_id)) skillsByUser.set(s.user_id, []);
@@ -706,7 +755,7 @@ app.get('/api/reviews/featured', async (req, res) => {
     FROM reviews r
     JOIN users c ON c.id = r.client_id JOIN users p ON p.id = r.provider_id
     JOIN bookings b ON b.id = r.booking_id JOIN skills s ON s.id = b.skill_id
-    WHERE r.rating = 5 AND length(r.text) > 20
+    WHERE r.rating = 5 AND length(r.text) > 20 AND p.visibility = 'public' AND c.visibility = 'public' AND p.approval = 'approved'
     ORDER BY r.created_at DESC LIMIT 12`);
   // One review per practitioner and no repeated wording, up to three.
   const seen = new Set();
@@ -716,10 +765,17 @@ app.get('/api/reviews/featured', async (req, res) => {
 
 app.get('/api/members/:id', async (req, res) => {
   const id = idParam(req.params.id);
-  const u = shapeUser(await one(`SELECT ${USER_COLS}, ${RATING_COLS}, approval FROM users WHERE id = ? AND email <> ?`, id, SUPERADMIN_EMAIL));
-  if (!u) fail(404, 'Member not found');
-  // Waiting for approval: only they and the admins can see the page
-  if (u.approval !== 'approved' && req.session.userId !== id && !(await getMe(req.session.userId || 0))?.is_admin) fail(404, 'Member not found');
+  const row = await one(`SELECT ${USER_COLS}, ${RATING_COLS}, approval, visibility, society_id, society_status FROM users WHERE id = ? AND email <> ?`, id, SUPERADMIN_EMAIL);
+  // Waiting for approval, or only for their society: hidden from everyone else
+  const viewer = await viewerOf(req.session.userId, getMe);
+  if (!row || !canSee(viewer, row)) fail(404, 'Member not found');
+  const { visibility: vis, society_id: socId, society_status: socStatus, ...rest } = row;
+  const u = shapeUser(rest);
+  // Neighbours see which society they share
+  if (socId && socStatus === 'approved' && (Number(viewer.societyId) === Number(socId) || viewer.isAdmin)) {
+    u.society = await one('SELECT name, slug FROM societies WHERE id = ?', socId);
+    u.society_only = vis === 'society';
+  }
   u.skills = await all('SELECT id, category, title, description, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY price', id);
   u.availability = await all('SELECT weekday, start_hour, end_hour FROM availability WHERE user_id = ? ORDER BY weekday, start_hour', id);
   u.reviews = await all(`
@@ -727,10 +783,10 @@ app.get('/api/members/:id', async (req, res) => {
     FROM reviews r JOIN users c ON c.id = r.client_id JOIN bookings b ON b.id = r.booking_id JOIN skills s ON s.id = b.skill_id
     WHERE r.provider_id = ? ORDER BY r.created_at DESC LIMIT 30`, id);
   u.sessions_done = (await one("SELECT COUNT(*) AS n FROM bookings WHERE provider_id = ? AND status = 'confirmed' AND date < ?", id, todayStr())).n;
-  const viewer = req.session.userId;
+  const vid = req.session.userId;
   // Points: shown to everyone if they allow it; always to themselves
-  u.points = (u.show_points || viewer === id) ? await pointsFor(id) : null;
-  u.can_message = !!viewer && viewer !== id && await canMessage(viewer, id);
+  u.points = (u.show_points || vid === id) ? await pointsFor(id) : null;
+  u.can_message = !!vid && vid !== id && await canMessage(vid, id);
   // Link to their local search page, e.g. "More yoga teachers in Bengaluru"
   if (u.skills.length) {
     const info = practiceInfo(u.skills[0].category, await listCategories());
@@ -762,6 +818,7 @@ app.get('/api/members/:id/slots', async (req, res) => {
   const id = idParam(req.params.id);
   const date = String(req.query.date || '');
   if (!isValidDate(date)) fail(400, 'Invalid date');
+  if (!canSee(await viewerOf(req.session.userId, getMe), await one('SELECT id, approval, visibility, society_id, society_status FROM users WHERE id = ?', id))) fail(404, 'Member not found');
   const skill = await one('SELECT duration FROM skills WHERE id = ? AND user_id = ? AND active = 1', Number(req.query.skillId), id);
   if (!skill) fail(404, 'Skill not found');
   res.json({ slots: await computeSlots(id, date, skill.duration) });
@@ -999,6 +1056,7 @@ async function seriesDates(providerId, firstDate, start, duration, repeat, count
 // Preview for the booking form: which dates of a repeating booking are free
 app.get('/api/members/:id/series', async (req, res) => {
   const id = idParam(req.params.id);
+  if (!canSee(await viewerOf(req.session.userId, getMe), await one('SELECT id, approval, visibility, society_id, society_status FROM users WHERE id = ?', id))) fail(404, 'Member not found');
   const skill = await one('SELECT duration FROM skills WHERE id = ? AND user_id = ? AND active = 1', Number(req.query.skillId), id);
   if (!skill) fail(404, 'Session not found');
   const date = String(req.query.date || '');
@@ -1013,7 +1071,7 @@ app.post('/api/bookings', auth, async (req, res) => {
   if (!skill) fail(404, 'This session is no longer available');
   if (skill.user_id === req.uid) fail(400, "You can't book your own session");
   if ((await one('SELECT approval FROM users WHERE id = ?', req.uid)).approval !== 'approved') fail(403, "Your account is waiting for approval. You can book sessions as soon as it's approved, usually within a day.");
-  if ((await one('SELECT approval FROM users WHERE id = ?', skill.user_id))?.approval !== 'approved') fail(404, 'This session is no longer available');
+  if (!canSee({ ...(await viewerOf(req.uid, getMe)), isAdmin: false }, await one('SELECT id, approval, visibility, society_id, society_status FROM users WHERE id = ?', skill.user_id))) fail(404, 'This session is no longer available');
   const date = String(b.date || '');
   if (!isValidDate(date)) fail(400, 'Please pick a date');
   const start = Number(b.start);
@@ -1257,6 +1315,8 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
+registerSocieties(app, { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved });
+
 registerAdmin(app, {
   NO_PHONE, phoneFree, fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
   mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP });
@@ -1287,7 +1347,7 @@ app.get('/sitemap.xml', async (req, res) => {
     { loc: '/terms', priority: '0.3', freq: 'monthly' },
     // Local search pages (practice, practice + city, practice + city + area, city)
     ...(await allLandingPages()).map((pg) => ({ loc: pg.path, priority: pg.locality ? '0.6' : pg.city ? '0.8' : '0.7', freq: 'daily' })),
-    ...(await all('SELECT u.id, u.handle, u.photo, u.name, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 WHERE u.${LIVE} GROUP BY u.id, u.handle, u.photo, u.name'))
+    ...(await all(`SELECT u.id, u.handle, u.photo, u.name, MAX(s.created_at) AS at FROM users u JOIN skills s ON s.user_id = u.id AND s.active = 1 WHERE u.${LIVE} AND u.visibility = 'public' GROUP BY u.id, u.handle, u.photo, u.name`))
       .map((u) => ({ loc: u.handle ? `/${u.handle}` : `/member/${u.id}`, image: u.photo, imageTitle: u.name, priority: '0.8', freq: 'weekly', lastmod: String(u.at || '').slice(0, 10) })),
   ];
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -1459,10 +1519,18 @@ async function pageSeo(p, query) {
   if (mm || hm) {
     const cols = 'id, name, tagline, bio, city, locality, languages, handle, photo, email';
     const u = mm
-      ? await one(`SELECT ${cols} FROM users WHERE id = ? AND ${LIVE}`, Number(mm[1]))
-      : await one(`SELECT ${cols} FROM users WHERE handle = ? AND ${LIVE}`, hm[1]);
+      ? await one(`SELECT ${cols} FROM users WHERE id = ? AND ${LIVE} AND visibility = 'public'`, Number(mm[1]))
+      : await one(`SELECT ${cols} FROM users WHERE handle = ? AND ${LIVE} AND visibility = 'public'`, hm[1]);
     if (!u || String(u.email).toLowerCase() === SUPERADMIN_EMAIL) return null;
     return memberSeo(u);
+  }
+  // A society's page: its name only (who lives there is for its residents)
+  const sm = p.match(/^\/society\/([a-z0-9-]+)$/);
+  if (sm) {
+    const s = await one('SELECT name, city, locality FROM societies WHERE slug = ? AND active = 1', sm[1]);
+    if (!s) return null;
+    const where = [s.locality, s.city].filter(Boolean).join(', ');
+    return { title: `${s.name} on bookmyhour.in`, desc: `Residents of ${s.name}${where ? `, ${where}` : ''} book sessions with their neighbours on bookmyhour.in.`, canonical: p, h1: s.name };
   }
   // Any other multi-part address that isn't a page of the site is "not found"
   if (/^\/[a-z0-9-]+\/[a-z0-9-]+/.test(p) && !/^\/(messages|member)\//.test(p)) return null;
