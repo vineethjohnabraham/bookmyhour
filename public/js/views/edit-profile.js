@@ -11,7 +11,7 @@ import { practicePicker, wirePracticePicker, refreshPractices } from '../practic
  * Crop a picked image to a square (biased towards the top for portraits, where
  * faces usually are), shrink it to at most 480px and re-encode as JPEG.
  */
-async function squareJpeg(file, size = 480) {
+export async function squareJpeg(file, size = 480) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Please choose a JPG, PNG or WebP photo');
   if (file.size > 20 * 1024 * 1024) throw new Error('That photo is over 20 MB. Please choose a smaller one.');
   const url = URL.createObjectURL(file);
@@ -82,11 +82,13 @@ export async function editProfile(el) {
         </div>
         <div class="practice-status" id="interest-status" aria-live="polite"></div>
         <label class="check" style="margin:1.2rem 0 .4rem"><input type="checkbox" name="is_provider" ${me.is_provider ? 'checked' : ''}> ${icon('trophy', 18)} I offer sessions and want to be booked</label>
+        <label class="check" style="margin:0 0 .4rem"><input type="checkbox" name="show_points" ${me.show_points !== false ? 'checked' : ''}> ${icon('sparkles', 18)} Show my points on my profile</label>
         <p class="small" style="margin:0 0 1.2rem"><a href="#my-sessions" class="more-link" id="go-sessions">${icon('plus', 15)} Add the sessions you offer in <b>My sessions</b></a></p>
         <button class="btn btn-primary btn-lg btn-block" type="submit">Save profile</button>
       </form>
 
       <div style="display:grid;gap:1.5rem">
+        <div class="panel points-panel" id="points"><div class="panel-head"><h2>Your points</h2>${icon('trophy', 22)}</div><p class="muted">Loading…</p></div>
         <div class="panel" id="page-link">
           <div class="panel-head"><h2>Your page link</h2>${icon('globe', 22)}</div>
           <p class="muted" style="margin-top:-.3rem">Choose a short link to share, so people can see your sessions and book you.</p>
@@ -246,6 +248,9 @@ export async function editProfile(el) {
   });
   $('#share-mine', el).addEventListener('click', () => sharePage({ ...me, handle: me.handle }, { mine: true }));
 
+  // ----- points -----
+  drawPoints($('#points', el));
+
   // ----- calendar -----
   const calBox = $('#calendar', el);
   calendarPanel(calBox).catch(() => { calBox.querySelector('p').textContent = 'Could not load calendar settings.'; });
@@ -291,6 +296,7 @@ export async function editProfile(el) {
           name: fd.get('name'), tagline: fd.get('tagline'), bio: fd.get('bio'),
           languages: fd.get('languages'), interests: fd.getAll('interests'),
           is_provider: fd.has('is_provider'),
+          show_points: fd.has('show_points'),
           ...(loc.changed && { place: loc.place }), // only sent when they picked a new area (or cleared it)
         },
       });
@@ -413,4 +419,26 @@ export async function editProfile(el) {
     } catch (err) { toast(err.message, 'bad'); }
     busy(btn, false);
   });
+}
+
+// ---------- points ----------
+const fmtDay = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+export async function drawPoints(box) {
+  if (!box) return;
+  try {
+    const p = await api('/me/points');
+    const head = box.querySelector('.panel-head').outerHTML;
+    box.innerHTML = `${head}
+      <div class="pts-top">
+        <div><b class="pts-big">${p.points.toLocaleString('en-IN')}</b><span class="muted"> points</span></div>
+        <span class="lvl lvl-${p.level.toLowerCase()}">${icon('trophy', 15)} ${p.level}</span>
+      </div>
+      <div class="pts-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.progress}" aria-label="Progress to the next level"><i style="width:${p.progress}%"></i></div>
+      <p class="muted small" style="margin:.4rem 0 1rem">${p.next ? `${p.next.needed.toLocaleString('en-IN')} more to reach <b>${p.next.name}</b>` : 'Top level reached. Well done!'} · ${p.sessions} session${p.sessions === 1 ? '' : 's'}, ${Math.round(p.minutes / 6) / 10} hours</p>
+      <p class="pts-rule">${icon('sparkles', 16)} <span>Earn <b>${p.rule.per30} points for every 30 minutes</b> of a finished session, whether you give it or take it. A 1-hour session earns ${p.rule.per30 * 2}.</span></p>
+      ${p.history.length ? `<ul class="pts-list">${p.history.map((h) => `<li><span><b>${esc(h.title)}</b><small>${h.role === 'gave' ? 'Gave to' : 'With'} ${esc(h.with)} · ${fmtDay(h.date)} · ${h.minutes} min</small></span><b class="plus">+${h.points}</b></li>`).join('')}</ul>`
+        : '<p class="muted small" style="margin:0">No finished sessions yet. Your points appear here after your first one.</p>'}`;
+  } catch (e) {
+    box.querySelector('p').textContent = e.message;
+  }
 }

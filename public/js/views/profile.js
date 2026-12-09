@@ -30,6 +30,8 @@ export async function profile(el, { match, params, signal }) {
   const since = new Date(m.created_at).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
   const minPrice = isPro ? Math.min(...m.skills.map((s) => s.price)) : 0;
   const availByDay = WEEKDAYS.map((_, d) => m.availability.filter((a) => a.weekday === d));
+  const pts = m.points; // null when they keep points private
+  const ptsCell = pts ? `<div class="pts-cell"><b>${pts.points.toLocaleString('en-IN')}</b><span>Points · ${pts.level}</span></div>` : '';
 
   el.innerHTML = `
   <div class="container">
@@ -41,6 +43,7 @@ export async function profile(el, { match, params, signal }) {
           <span class="eyebrow">${isPro ? [...new Set(m.skills.map((s) => cat(s.category).name))].map(esc).join(' · ') : 'Here to learn'}</span>
           <h1>${esc(m.name)}</h1>
           ${m.tagline ? `<p class="tagline">${esc(m.tagline)}</p>` : ''}
+          ${pts && pts.points > 0 ? `<p class="lvl-line"><span class="lvl lvl-${pts.level.toLowerCase()}">${icon('trophy', 15)} ${pts.level}</span> <span class="muted small">${pts.sessions} session${pts.sessions === 1 ? '' : 's'} completed${isMe && !m.show_points ? ' · only you can see your points' : ''}</span></p>` : ''}
           <div class="pmeta">
             ${place(m) ? `<span>${icon('pin', 16)} ${place(m)}</span>` : ''}
             ${m.languages ? `<span>${icon('globe', 16)} ${esc(m.languages)}</span>` : ''}
@@ -62,10 +65,12 @@ export async function profile(el, { match, params, signal }) {
           <div><b>${m.review_count}</b><span>Reviews</span></div>
           <div><b>${m.sessions_done}</b><span>Sessions done</span></div>
           <div><b>${money(minPrice)}</b><span>From</span></div>
+          ${ptsCell}
           <div><b>${since}</b><span>Joined</span></div>`
         : `
           <div class="hl"><b>${m.interests.length}</b><span>Interests</span></div>
           <div><b>${esc(m.city || '–')}</b><span>City</span></div>
+          ${ptsCell}
           <div><b>${since}</b><span>Joined</span></div>`}
       </div>
     </div>

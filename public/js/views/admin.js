@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { state, setMe } from '../state.js';
 import { $, esc, icon, avatar, money, fmtMin, fmtDate, openModal, confirmModal, toast, busy, pageBand, needLogin, navigate, cat } from '../ui.js';
+import { squareJpeg } from './edit-profile.js';
 
 const STATUS = { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
 
@@ -225,6 +226,18 @@ async function editUser(u, reload) {
   const { user } = await api(`/admin/users/${u.id}`);
   const m = openModal(`
     <h2>Edit ${esc(user.name)}</h2>
+    <div class="photo-edit a-photo">
+      <span id="a-photo-preview">${avatar(user, 'photo')}</span>
+      <div>
+        <p class="label">Profile photo</p>
+        <p class="muted small">JPG, PNG or WebP. It's cropped to a square and saved straight away.</p>
+        <div class="a-photo-actions">
+          <button type="button" class="btn btn-sm btn-dark" id="a-photo-pick">${icon('camera', 16)} <span>${user.photo ? 'Change photo' : 'Upload photo'}</span></button>
+          <button type="button" class="btn btn-sm btn-danger" id="a-photo-remove" ${user.photo ? '' : 'hidden'}>${icon('trash', 16)} Remove</button>
+          <input type="file" id="a-photo-input" accept="image/jpeg,image/png,image/webp" hidden>
+        </div>
+      </div>
+    </div>
     <form id="a-edit" novalidate>
       <div class="form-error" hidden></div>
       <div class="row">
@@ -247,6 +260,34 @@ async function editUser(u, reload) {
     ${user.skills.length ? `<h3 class="a-sub">Sessions</h3><ul class="a-mini">${user.skills.map((s) => `<li>${esc(s.title)} <span class="muted">· ${esc(cat(s.category).name)} · ${money(s.price)} · ${s.duration} min</span></li>`).join('')}</ul>
       <p class="muted small">To change sessions or hours, use <b>Log in as</b> and edit their profile.</p>` : ''}
     ${user.bookings.length ? `<h3 class="a-sub">Recent bookings</h3><ul class="a-mini">${user.bookings.slice(0, 10).map((b) => `<li>${fmtDate(b.date)} ${fmtMin(b.start_min)} · ${esc(b.title)} · ${esc(b.provider_name)} ← ${esc(b.client_name)} <span class="status ${b.status}">${STATUS[b.status]}</span></li>`).join('')}</ul>` : ''}`, { wide: true });
+  // photo
+  const pick = $('#a-photo-pick', m.el), input = $('#a-photo-input', m.el), remove = $('#a-photo-remove', m.el);
+  const showPhoto = (photo) => {
+    user.photo = photo;
+    $('#a-photo-preview', m.el).innerHTML = avatar(user, 'photo');
+    $('span', pick).textContent = photo ? 'Change photo' : 'Upload photo';
+    remove.hidden = !photo;
+    reload();
+  };
+  pick.addEventListener('click', () => input.click());
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    busy(pick, true, 'Uploading');
+    let saved = null;
+    try {
+      saved = (await api(`/admin/users/${u.id}/photo`, { method: 'POST', body: { image: await squareJpeg(file) } })).photo;
+      toast(`Photo saved for ${user.name}`, 'ok');
+    } catch (err) { toast(err.message, 'bad'); }
+    busy(pick, false); // restores the button first, so the label below sticks
+    if (saved) showPhoto(saved);
+  });
+  remove.addEventListener('click', async () => {
+    if (!(await confirmModal(`Remove ${user.name}'s photo?`, 'Their initials will show instead.', { okText: 'Remove photo', danger: true }))) return;
+    try { await api(`/admin/users/${u.id}/photo`, { method: 'DELETE' }); showPhoto(''); toast('Photo removed'); } catch (err) { toast(err.message, 'bad'); }
+  });
+
   const form = $('#a-edit', m.el);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

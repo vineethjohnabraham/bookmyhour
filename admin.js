@@ -11,7 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
-  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -91,7 +91,7 @@ export function registerAdmin(app, h) {
 
   app.get('/api/admin/users/:id', admin, async (req, res) => {
     const id = idParam(req.params.id);
-    const u = await one(`SELECT id, name, email, tagline, bio, city, locality, languages, interests, is_provider, email_verified, is_demo, created_at
+    const u = await one(`SELECT id, name, email, tagline, bio, city, locality, languages, interests, is_provider, email_verified, is_demo, photo, avatar_hue, created_at
                          FROM users WHERE id = ?`, id);
     if (!u) fail(404, 'User not found');
     u.skills = await all('SELECT id, category, title, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY id', id);
@@ -116,6 +116,22 @@ export function registerAdmin(app, h) {
       city, text(b.locality, 60, { label: 'Locality' }), text(b.languages, 100, { label: 'Languages' }),
       b.is_provider ? 1 : 0, b.email_verified ? 1 : 0, id);
     res.json({ ok: true });
+  });
+
+  // Profile photo for any member (already cropped to a square JPEG in the browser).
+  app.post('/api/admin/users/:id/photo', admin, express.json({ limit: '3mb' }), async (req, res) => {
+    const id = idParam(req.params.id);
+    await notSuper(id);
+    if (!(await one('SELECT id FROM users WHERE id = ?', id))) fail(404, 'User not found');
+    await savePhoto(id, req.body?.image);
+    res.json({ photo: (await one('SELECT photo FROM users WHERE id = ?', id)).photo });
+  });
+  app.delete('/api/admin/users/:id/photo', admin, async (req, res) => {
+    const id = idParam(req.params.id);
+    await notSuper(id);
+    if (!(await one('SELECT id FROM users WHERE id = ?', id))) fail(404, 'User not found');
+    await clearPhoto(id);
+    res.json({ photo: '' });
   });
 
   // Set a new password directly, or email the person a reset link.

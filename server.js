@@ -18,6 +18,7 @@ import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isP
 import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
+import { pointsFor, LEVELS, POINTS_PER_30_MIN } from './points.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
@@ -61,7 +62,9 @@ app.use(compression()); // gzip pages, scripts, styles and API replies
 // Tiny endpoint for a keep-awake ping (cPanel cron) and uptime checks
 app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
 const jsonSmall = express.json({ limit: '64kb' });
-app.use((req, res, next) => (req.path === PHOTO_PATH ? next() : jsonSmall(req, res, next)));
+// Photo uploads (your own, or an admin's for a member) carry a larger body and read it themselves.
+const isPhotoUpload = (p) => p === PHOTO_PATH || /^\/api\/admin\/users\/\d+\/photo$/.test(p);
+app.use((req, res, next) => (isPhotoUpload(req.path) ? next() : jsonSmall(req, res, next)));
 app.use(sessionMw);
 app.use(express.static(path.join(import.meta.dirname, 'public'), { index: false }));
 app.use('/uploads', express.static(uploadDir, {
@@ -106,10 +109,11 @@ const login = (req, id) => new Promise((ok, no) => {
   });
 });
 
-const USER_COLS = 'id, name, handle, tagline, bio, city, locality, languages, interests, avatar_hue, photo, is_provider, created_at';
+const USER_COLS = 'id, name, handle, tagline, bio, city, locality, languages, interests, avatar_hue, photo, is_provider, show_points, created_at';
 const shapeUser = (u) => u && ({
   ...u,
   is_provider: !!u.is_provider,
+  ...('show_points' in u && { show_points: !!Number(u.show_points) }),
   interests: u.interests ? u.interests.split(',').filter(Boolean) : [],
 });
 const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM users WHERE id = ?`, id));
@@ -636,6 +640,8 @@ app.get('/api/members/:id', async (req, res) => {
     WHERE r.provider_id = ? ORDER BY r.created_at DESC LIMIT 30`, id);
   u.sessions_done = (await one("SELECT COUNT(*) AS n FROM bookings WHERE provider_id = ? AND status = 'confirmed' AND date < ?", id, todayStr())).n;
   const viewer = req.session.userId;
+  // Points: shown to everyone if they allow it; always to themselves
+  u.points = (u.show_points || viewer === id) ? await pointsFor(id) : null;
   u.can_message = !!viewer && viewer !== id && await canMessage(viewer, id);
   // Link to their local search page, e.g. "More yoga teachers in Bengaluru"
   if (u.skills.length) {
@@ -673,6 +679,11 @@ app.get('/api/members/:id/slots', async (req, res) => {
   res.json({ slots: await computeSlots(id, date, skill.duration) });
 });
 
+// ---------- points ----------
+app.get('/api/me/points', auth, async (req, res) => {
+  res.json({ ...(await pointsFor(req.uid, { history: 10 })), rule: { per30: POINTS_PER_30_MIN }, levels: LEVELS });
+});
+
 // ---------- my profile ----------
 app.put('/api/me', auth, async (req, res) => {
   const b = req.body || {};
@@ -685,6 +696,7 @@ app.put('/api/me', auth, async (req, res) => {
   const hue = b.avatar_hue === undefined ? (await getUser(req.uid)).avatar_hue : int(b.avatar_hue, 0, 359, 'Avatar colour');
   await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
     name, tagline, bio, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
+  if (typeof b.show_points === 'boolean') await run('UPDATE users SET show_points = ? WHERE id = ?', b.show_points ? 1 : 0, req.uid);
   // Location only changes when they picked a new place (or cleared it)
   if ('place' in b) {
     const place = readPlace(b);
@@ -705,25 +717,33 @@ function removePhotoFile(url) {
   }
 }
 
-app.post(PHOTO_PATH, auth, express.json({ limit: '3mb' }), async (req, res) => {
-  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(String(req.body?.image || ''));
+/** Save a cropped JPEG (data URL) as someone's profile photo, replacing the old file. */
+async function savePhoto(userId, image) {
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(String(image || ''));
   if (!m) fail(400, 'Please choose a JPG, PNG or WebP photo');
   const buf = Buffer.from(m[1], 'base64');
   if (buf.length > MAX_PHOTO_BYTES) fail(413, 'That photo is too large. Please try a smaller one.');
   if (buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) fail(400, "That doesn't look like a valid photo");
 
-  const name = `u${req.uid}-${crypto.randomBytes(8).toString('hex')}.jpg`;
+  const name = `u${userId}-${crypto.randomBytes(8).toString('hex')}.jpg`;
   fs.writeFileSync(path.join(uploadDir, name), buf);
-  const old = (await one('SELECT photo FROM users WHERE id = ?', req.uid)).photo;
-  await run('UPDATE users SET photo = ? WHERE id = ?', `/uploads/${name}`, req.uid);
+  const old = (await one('SELECT photo FROM users WHERE id = ?', userId)).photo;
+  await run('UPDATE users SET photo = ? WHERE id = ?', `/uploads/${name}`, userId);
   removePhotoFile(old);
+}
+async function clearPhoto(userId) {
+  const old = (await one('SELECT photo FROM users WHERE id = ?', userId)).photo;
+  await run("UPDATE users SET photo = '' WHERE id = ?", userId);
+  removePhotoFile(old);
+}
+
+app.post(PHOTO_PATH, auth, express.json({ limit: '3mb' }), async (req, res) => {
+  await savePhoto(req.uid, req.body?.image);
   res.json({ user: await getMe(req.uid) });
 });
 
 app.delete(PHOTO_PATH, auth, async (req, res) => {
-  const old = (await one('SELECT photo FROM users WHERE id = ?', req.uid)).photo;
-  await run("UPDATE users SET photo = '' WHERE id = ?", req.uid);
-  removePhotoFile(old);
+  await clearPhoto(req.uid);
   res.json({ user: await getMe(req.uid) });
 });
 
@@ -1133,7 +1153,7 @@ if (DEV_MAIL) {
 
 // ---------- admin ----------
 registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
-  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails });
+  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {

@@ -103,6 +103,9 @@ async function mysqlImpl() {
       if (!has.has('users.approval')) {
         await pool.query("ALTER TABLE users ADD COLUMN approval VARCHAR(10) NOT NULL DEFAULT 'approved'");
       }
+      if (!has.has('users.show_points')) {
+        await pool.query('ALTER TABLE users ADD COLUMN show_points TINYINT(1) NOT NULL DEFAULT 1');
+      }
       if (!has.has('sessions.user_id')) {
         await pool.query('ALTER TABLE sessions ADD COLUMN user_id INT UNSIGNED NULL, ADD KEY idx_sessions_user (user_id)');
       }
@@ -170,6 +173,7 @@ async function sqliteImpl() {
       if (!userCols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
       if (!userCols.includes('is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
       if (!userCols.includes('handle')) db.exec('ALTER TABLE users ADD COLUMN handle TEXT');
+      if (!userCols.includes('show_points')) db.exec('ALTER TABLE users ADD COLUMN show_points INTEGER NOT NULL DEFAULT 1');
       if (!userCols.includes('approval')) db.exec("ALTER TABLE users ADD COLUMN approval TEXT NOT NULL DEFAULT 'approved'");
       if (!userCols.includes('lat')) db.exec('ALTER TABLE users ADD COLUMN lat REAL; ALTER TABLE users ADD COLUMN lng REAL;');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle) WHERE handle IS NOT NULL');
@@ -214,6 +218,7 @@ const SQLITE_SCHEMA = `
     is_provider   INTEGER NOT NULL DEFAULT 0,
     is_demo       INTEGER NOT NULL DEFAULT 0,
     approval      TEXT NOT NULL DEFAULT 'approved',
+    show_points   INTEGER NOT NULL DEFAULT 1,
     handle        TEXT,
     lat           REAL,
     lng           REAL,
