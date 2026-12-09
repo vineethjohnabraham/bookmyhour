@@ -1,6 +1,6 @@
 // "Add to calendar" choices for one booking, and the Calendar panel on the profile page.
 import { api } from './api.js';
-import { $, esc, icon, openModal, toast, confirmModal } from './ui.js';
+import { $, esc, icon, openModal, toast, confirmModal, fmtStamp, tzName, isIST } from './ui.js';
 
 const isApple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
 
@@ -8,7 +8,7 @@ const isApple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
 export function addToCalendar(b) {
   const m = openModal(`
     <h2>Add to your calendar</h2>
-    <p class="muted" style="margin-top:-.4rem">${esc(b.skill_title)} · ${new Date(b.cal.start).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>
+    <p class="muted" style="margin-top:-.4rem">${esc(b.skill_title)} · ${fmtStamp(b.cal.start, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${isIST() ? '' : ` ${esc(tzName())}`}</p>
     <div class="cal-choices">
       <a class="cal-choice" href="${esc(b.cal.google)}" target="_blank" rel="noopener">${calLogo('google')}<span><b>Google Calendar</b><small>Opens Google Calendar</small></span>${icon('arrowRight', 18)}</a>
       <a class="cal-choice" href="/api/bookings/${b.id}/ics" download>${calLogo('apple')}<span><b>${isApple ? 'Apple Calendar' : 'Apple / iPhone'}</b><small>Downloads an invite file</small></span>${icon('arrowRight', 18)}</a>

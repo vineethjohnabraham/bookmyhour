@@ -5,7 +5,7 @@ import { art, CAT_ART } from '../art.js';
 import { addToCalendar } from '../calendar-ui.js';
 import { sharePage } from '../handle-ui.js';
 import {
-  $, esc, icon, avatar, bigName, initials, cat, money, fmtDate, fmtMin, fmtHour, addDays, dateObj, WEEKDAYS,
+  $, esc, icon, avatar, bigName, initials, cat, money, fmtDate, fmtMin, fmtHour, fmtSlot, fmtWhen, isIST, tzName, addDays, dateObj, WEEKDAYS,
   MODE_TEXT, modeLabel, stars, place, timeAgo, openModal, toast, busy, navigate, setMeta,
 } from '../ui.js';
 
@@ -125,7 +125,7 @@ export async function profile(el, { match, params, signal }) {
             </div>
             <p class="label"><b>02</b> Day</p>
             <div class="date-strip" id="dates"></div>
-            <p class="label"><b>03</b> Time</p>
+            <p class="label"><b>03</b> Time${isIST() ? '' : ` <small class="tz-note">in ${esc(tzName())}</small>`}</p>
             <div class="slot-grid" id="slots"></div>
             <div id="mode-wrap"></div>
             <div id="repeat-wrap" hidden>
@@ -150,7 +150,7 @@ export async function profile(el, { match, params, signal }) {
         </div>` : ''}
 
         ${isPro ? `<div class="panel">
-          <div class="panel-head"><h2>Hours</h2>${icon('clock', 22)}</div>
+          <div class="panel-head"><h2>Hours${isIST() ? '' : ' <small class="tz-note">India time</small>'}</h2>${icon('clock', 22)}</div>
           <div class="hours">
             ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<div class="${availByDay[d].length ? '' : 'off'}"><b>${WEEKDAYS[d].slice(0, 3)}</b>
               <span>${availByDay[d].length ? availByDay[d].map((a) => `${fmtHour(a.start_hour)} – ${fmtHour(a.end_hour)}`).join(', ') : 'Closed'}</span></div>`).join('')}
@@ -247,7 +247,7 @@ function setupBooking(el, m, params) {
       const day = fmtDate(sel.date, { weekday: 'long' });
       summary.innerHTML = `
         <div><span>${esc(s.title)}</span><span>${s.duration} min</span></div>
-        <div><span>${repeating ? `${sel.repeat === 'weekly' ? 'Every' : 'Every other'} ${day}, from ${fmtDate(sel.date, { day: 'numeric', month: 'short' })}` : fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${fmtMin(sel.start)}</span></div>
+        <div><span>${repeating ? `${sel.repeat === 'weekly' ? 'Every' : 'Every other'} ${day}, from ${fmtDate(sel.date, { day: 'numeric', month: 'short' })}` : fmtWhen(sel.date, sel.start).replace(/ at .*/, '')}</span><span>${fmtSlot(sel.date, sel.start, { dayNote: false })}</span></div>${isIST() ? '' : `<div><span class="muted">India time</span><span class="muted">${fmtDate(sel.date, { day: 'numeric', month: 'short' })}, ${fmtMin(sel.start)}</span></div>`}
         ${sel.mode ? `<div><span>${MODE_TEXT[sel.mode]}</span><span></span></div>` : ''}
         ${repeating ? `<div><span>${sessions} sessions × ${money(s.price)}</span><span></span></div>` : ''}
         <div class="total"><span>Total</span><span>${money(s.price * sessions)}</span></div>`;
@@ -287,7 +287,7 @@ function setupBooking(el, m, params) {
     slotsEl.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:0">Loading times…</p>';
     const { slots } = await api(`/members/${m.id}/slots?date=${sel.date}&skillId=${sel.skillId}`);
     if (!slots.length) { slotsEl.innerHTML = '<p class="muted" style="grid-column:1/-1;margin:0">No open times this day. Try another day.</p>'; return; }
-    slotsEl.innerHTML = slots.map((s) => `<button class="slot-btn" data-start="${s.start}" ${s.free ? '' : 'disabled title="Already booked"'}>${s.label}</button>`).join('');
+    slotsEl.innerHTML = slots.map((s) => `<button class="slot-btn" data-start="${s.start}" ${s.free ? '' : 'disabled title="Already booked"'}>${esc(fmtSlot(sel.date, s.start))}</button>`).join('');
   }
 
   function pickDate(d) {
@@ -328,8 +328,8 @@ function setupBooking(el, m, params) {
         <span class="tick">${icon('check', 40)}</span>
         <h2>Request sent</h2>
         <p><b>${esc(s.title)}</b> with ${esc(m.name)}<br>${series
-          ? `${series.count} sessions, ${series.repeat === 'weekly' ? 'every' : 'every other'} ${fmtDate(sel.date, { weekday: 'long' })} at ${fmtMin(sel.start)}, from ${fmtDate(sel.date, { day: 'numeric', month: 'long' })}`
-          : `${fmtDate(sel.date, { weekday: 'long', day: 'numeric', month: 'long' })} at ${fmtMin(sel.start)}`}</p>
+          ? `${series.count} sessions, ${series.repeat === 'weekly' ? 'every' : 'every other'} ${fmtDate(sel.date, { weekday: 'long' })} at ${fmtMin(sel.start)} India time, from ${fmtDate(sel.date, { day: 'numeric', month: 'long' })}`
+          : fmtWhen(sel.date, sel.start)}${isIST() ? '' : `<br><small class="muted">${esc(tzName())} · ${fmtDate(sel.date, { day: 'numeric', month: 'short' })}, ${fmtMin(sel.start)} India time</small>`}</p>
         ${series?.skipped?.length ? `<p class="muted small">Skipped because they weren't free: ${series.skipped.map((d) => esc(d.label)).join(', ')}</p>` : ''}
         <p class="muted">${first} will confirm shortly. The time is held for you and we've emailed you a calendar invite.</p>
         <div class="success-actions">

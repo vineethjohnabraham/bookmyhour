@@ -1,7 +1,8 @@
 import { state, loadMe, loadMeta, refreshCounts, setMe } from './state.js';
 import { api } from './api.js';
-import { $, esc, avatar, icon, toast, loaderHTML, navigate, setMeta, enhancePasswords } from './ui.js';
+import { $, esc, avatar, icon, toast, loaderHTML, navigate, setMeta, enhancePasswords, tzName } from './ui.js';
 import { openAuth, logout } from './auth.js';
+import { openTzPicker, tzBadge, adoptGuestTz } from './tz-ui.js';
 import { home } from './views/home.js';
 import { explore } from './views/explore.js';
 import { profile, profileByHandle } from './views/profile.js';
@@ -130,6 +131,7 @@ function renderNav() {
   const size = root.dataset.size || 'md';
   const dark = root.dataset.theme === 'dark';
   const tools = `
+    <button class="head-btn tz-btn" id="tz-toggle" title="Time zone: ${esc(tzName())}" aria-label="Time zone: ${esc(tzName())}. Change">${icon('globe', 17)}<span>${esc(tzBadge())}</span></button>
     <button class="head-btn" id="theme-toggle" title="${dark ? 'Switch to white theme' : 'Switch to black theme'}" aria-label="${dark ? 'Switch to white theme' : 'Switch to black theme'}">${icon(dark ? 'sun' : 'moon', 18)}</button>
     <button class="head-btn" id="size-toggle" title="Text size" aria-label="Text size: ${size === 'md' ? 'normal' : size === 'lg' ? 'large' : 'extra large'}">Aa${size === 'md' ? '' : size === 'lg' ? '+' : '++'}</button>`;
   $('#topbar-actions').innerHTML = state.me
@@ -148,6 +150,7 @@ function renderNav() {
     : `${tools}<button class="head-btn hide-sm" data-auth="login">Log in</button>
        <button class="head-btn solid" data-auth="signup">Join free</button>`;
 
+  $('#tz-toggle').onclick = openTzPicker;
   $('#theme-toggle').onclick = () => {
     const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
     root.dataset.theme = next;
@@ -210,7 +213,7 @@ function syncSocket() {
 let lastUserId;
 window.addEventListener('bmh:me', () => {
   const id = state.me?.id;
-  if (id !== lastUserId) { socket?.disconnect(); socket = null; lastUserId = id; }
+  if (id !== lastUserId) { socket?.disconnect(); socket = null; lastUserId = id; adoptGuestTz(); }
   syncSocket();
   renderNav();
   renderNotice();

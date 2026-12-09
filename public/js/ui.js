@@ -32,6 +32,52 @@ export const fmtMin = (m) => {
 };
 export const fmtHour = (h) => (h === 24 ? '12 AM' : fmtMin(h * 60).replace(':00', ''));
 
+// ---------- time zones ----------
+// Sessions are planned in India time (IST). Members can pick another zone from the top bar;
+// it's saved on their account (or in this browser for guests).
+export const IST = 'Asia/Kolkata';
+const okTz = (z) => { try { return !!z && !!new Intl.DateTimeFormat('en-IN', { timeZone: z }); } catch { return false; } };
+const alias = (z) => (z === 'Asia/Calcutta' ? IST : z); // old name for India time
+export const deviceTz = () => { try { return alias(Intl.DateTimeFormat().resolvedOptions().timeZone) || IST; } catch { return IST; } };
+export function tz() {
+  const z = alias(state.me?.timezone || localStorage.getItem('bmh-tz') || IST);
+  return okTz(z) ? z : IST;
+}
+export const isIST = () => tz() === IST;
+/** "Dubai time" for Asia/Dubai; "India time" for IST. */
+export const tzName = (z = tz()) => (z === IST ? 'India time' : `${z.split('/').pop().replace(/_/g, ' ')} time`);
+/** "GMT+4" style offset for a zone, for the picker. */
+export function tzOffset(z) {
+  try {
+    return new Intl.DateTimeFormat('en-GB', { timeZone: z, timeZoneName: 'shortOffset' }).formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')?.value.replace(/^GMT$/, 'GMT+0') || '';
+  } catch { return ''; }
+}
+/** The moment an IST date + minutes since midnight happens. */
+export function istMoment(ds, min) {
+  const [y, m, d] = ds.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + (min - 330) * 60000);
+}
+const ymd = (t, z) => t.toLocaleDateString('en-CA', { timeZone: z });
+/** A session time in the chosen zone: "4:30 PM", plus " (next day)"/" (day before)" when the date shifts. */
+export function fmtSlot(ds, min, { dayNote = true } = {}) {
+  if (isIST()) return fmtMin(min);
+  const t = istMoment(ds, min);
+  const s = t.toLocaleTimeString('en-US', { timeZone: tz(), hour: 'numeric', minute: '2-digit' });
+  const shift = ymd(t, tz()) === ds ? '' : ymd(t, tz()) > ds ? ' (next day)' : ' (day before)';
+  return dayNote ? s + shift : s;
+}
+/** Date + time of a session in the chosen zone: "Tuesday, 9 December at 4:30 PM". */
+export function fmtWhen(ds, min, opts = { weekday: 'long', day: 'numeric', month: 'long' }) {
+  if (isIST()) return `${fmtDate(ds, opts)} at ${fmtMin(min)}`;
+  const t = istMoment(ds, min);
+  return `${t.toLocaleDateString('en-IN', { ...opts, timeZone: tz() })} at ${fmtSlot(ds, min, { dayNote: false })}`;
+}
+/** The local date (YYYY-MM-DD) of a session in the chosen zone. */
+export const localDate = (ds, min) => (isIST() ? ds : ymd(istMoment(ds, min), tz()));
+/** A real moment (ISO string) formatted in the chosen zone. */
+export const fmtStamp = (iso, opts) => new Date(iso).toLocaleString('en-IN', { ...opts, timeZone: tz() });
+
 export const dateObj = (ds) => new Date(`${ds}T00:00:00`);
 export const fmtDate = (ds, opts = { weekday: 'short', day: 'numeric', month: 'short' }) => dateObj(ds).toLocaleDateString('en-IN', opts);
 export const addDays = (ds, n) => {

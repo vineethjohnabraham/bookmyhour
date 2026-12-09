@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { state, setMe } from '../state.js';
-import { $, esc, icon, avatar, money, fmtHour, WEEKDAYS, MODE_TEXT, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
+import { $, esc, icon, avatar, money, fmtHour, isIST, WEEKDAYS, MODE_TEXT, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
 import { resendVerification } from './account.js';
 import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
@@ -111,7 +111,7 @@ export async function editProfile(el) {
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h2>Weekly hours</h2>${icon('clock', 22)}</div>
+          <div class="panel-head"><h2>Weekly hours ${isIST() ? '' : '<small class="tz-note">India time</small>'}</h2>${icon('clock', 22)}</div>
           <p class="muted">When can people book you? Slots start on the hour inside these times.</p>
           <div id="avail"></div>
           <button class="btn btn-dark btn-block" id="save-avail" style="margin-top:1.2rem">Save hours</button>

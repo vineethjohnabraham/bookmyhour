@@ -106,6 +106,9 @@ async function mysqlImpl() {
       if (!has.has('users.phone')) {
         await pool.query("ALTER TABLE users ADD COLUMN phone VARCHAR(20) NOT NULL DEFAULT ''");
       }
+      if (!has.has('users.timezone')) {
+        await pool.query("ALTER TABLE users ADD COLUMN timezone VARCHAR(64) NOT NULL DEFAULT ''");
+      }
       if (!has.has('users.show_points')) {
         await pool.query('ALTER TABLE users ADD COLUMN show_points TINYINT(1) NOT NULL DEFAULT 1');
       }
@@ -177,6 +180,7 @@ async function sqliteImpl() {
       if (!userCols.includes('is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
       if (!userCols.includes('handle')) db.exec('ALTER TABLE users ADD COLUMN handle TEXT');
       if (!userCols.includes('phone')) db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+      if (!userCols.includes('timezone')) db.exec("ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT ''");
       if (!userCols.includes('show_points')) db.exec('ALTER TABLE users ADD COLUMN show_points INTEGER NOT NULL DEFAULT 1');
       if (!userCols.includes('approval')) db.exec("ALTER TABLE users ADD COLUMN approval TEXT NOT NULL DEFAULT 'approved'");
       if (!userCols.includes('lat')) db.exec('ALTER TABLE users ADD COLUMN lat REAL; ALTER TABLE users ADD COLUMN lng REAL;');
@@ -224,6 +228,7 @@ const SQLITE_SCHEMA = `
     approval      TEXT NOT NULL DEFAULT 'approved',
     show_points   INTEGER NOT NULL DEFAULT 1,
     phone         TEXT NOT NULL DEFAULT '',
+    timezone      TEXT NOT NULL DEFAULT '',
     handle        TEXT,
     lat           REAL,
     lng           REAL,

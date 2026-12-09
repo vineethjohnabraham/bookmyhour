@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS users (
   is_provider    TINYINT(1)    NOT NULL DEFAULT 0,
   is_demo        TINYINT(1)    NOT NULL DEFAULT 0,   -- sample account created from the admin page
   show_points    TINYINT(1)    NOT NULL DEFAULT 1,
-  phone          VARCHAR(20)   NOT NULL DEFAULT '',  -- private: the member and admins only (+919876543210)   -- show points on their public profile
+  phone          VARCHAR(20)   NOT NULL DEFAULT '',  -- private: the member and admins only (+919876543210)
+  timezone       VARCHAR(64)   NOT NULL DEFAULT '',  -- zone they see times in, e.g. Asia/Dubai ('' = India time)
   approval       VARCHAR(10)   NOT NULL DEFAULT 'approved', -- pending | approved | rejected (new sign-ups start as pending)
   handle         VARCHAR(30)   NULL,                -- custom page name: bookmyhour.in/<handle>
   lat            DOUBLE        NULL,                -- map position of their area (from the location search)

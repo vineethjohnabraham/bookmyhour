@@ -85,8 +85,8 @@ export function buildIcs(bookings, viewerId, appUrl, { method, name, organizerEm
 
 const BOOKING_SQL = `
   SELECT b.*, s.title AS skill_title, s.category,
-         p.name AS provider_name, p.email AS provider_email, p.locality AS provider_locality, p.city AS provider_city,
-         c.name AS client_name, c.email AS client_email
+         p.name AS provider_name, p.email AS provider_email, p.locality AS provider_locality, p.city AS provider_city, p.timezone AS provider_tz,
+         c.name AS client_name, c.email AS client_email, c.timezone AS client_tz
   FROM bookings b JOIN skills s ON s.id = b.skill_id
   JOIN users p ON p.id = b.provider_id JOIN users c ON c.id = b.client_id`;
 

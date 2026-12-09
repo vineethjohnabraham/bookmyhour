@@ -1015,3 +1015,15 @@ svg.ic { flex-shrink: 0; }
 /* Admin: member photo */
 .a-photo { margin: .2rem 0 1.2rem; }
 .a-photo-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
+/* ---------- time zone ---------- */
+.tz-btn { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 600; }
+.tz-btn span { white-space: nowrap; }
+.tz-note { font-size: .72rem; font-weight: 500; color: var(--muted, #6b6f76); margin-left: .35rem; letter-spacing: 0; text-transform: none; }
+.tz-quick { display: flex; flex-wrap: wrap; gap: .5rem; margin: .2rem 0 1rem; }
+.tz-list { list-style: none; margin: .4rem 0 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--line, #e5e5e5); border-radius: 12px; }
+.tz-list li + li { border-top: 1px solid var(--line, #eee); }
+.tz-list button { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: .5rem; padding: .65rem .8rem; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.tz-list button:hover, .tz-list button:focus-visible { background: var(--soft, rgba(0,0,0,.04)); }
+.tz-list button.on { font-weight: 700; }
+@media (max-width: 560px) { .tz-btn span { display: none; } }

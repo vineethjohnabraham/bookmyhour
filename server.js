@@ -20,6 +20,7 @@ import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.
 import { registerAdmin } from './admin.js';
 import { pointsFor, LEVELS, POINTS_PER_30_MIN } from './points.js';
 import { normalisePhone, formatPhone, PHONE_HELP } from './phone.js';
+import { cleanTz, localWhen } from './tz.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
@@ -121,8 +122,9 @@ const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM user
 const getMe = async (id) => {
   const u = await getUser(id);
   if (u) {
-    const p = await one('SELECT email, email_verified, approval, phone FROM users WHERE id = ?', id);
+    const p = await one('SELECT email, email_verified, approval, phone, timezone FROM users WHERE id = ?', id);
     u.email = p.email;
+    u.timezone = p.timezone || '';
     u.phone = p.phone || '';
     u.approval = p.approval || 'approved';
     u.email_verified = !!p.email_verified;
@@ -392,6 +394,7 @@ app.post('/api/auth/signup', async (req, res) => {
   const phone = normalisePhone(b.phone);
   if (!phone) fail(400, String(b.phone ?? '').trim() ? PHONE_HELP : 'Please enter your mobile number');
   const password = newPassword(b.password);
+  const timezone = cleanTz(b.timezone);
   const place = readPlace(b);
   const { city, locality } = place || { city: '', locality: '' };
   // "What do you offer?" for people joining to offer sessions: an existing practice or a new one
@@ -411,8 +414,8 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved', phone,
+    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved', phone, timezone,
   ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
@@ -723,6 +726,15 @@ app.get('/api/me/points', auth, async (req, res) => {
 });
 
 // ---------- my profile ----------
+// The time zone they see times in ('' or Asia/Kolkata = India time). Chosen from the top bar.
+app.put('/api/me/timezone', auth, async (req, res) => {
+  const raw = String(req.body?.timezone ?? '').trim();
+  const timezone = cleanTz(raw);
+  if (raw && !timezone) fail(400, 'Unknown time zone');
+  await run('UPDATE users SET timezone = ? WHERE id = ?', timezone, req.uid);
+  res.json({ ok: true, timezone });
+});
+
 app.put('/api/me', auth, async (req, res) => {
   const b = req.body || {};
   const name = text(b.name, 60, { required: true, label: 'Name' });
@@ -859,7 +871,7 @@ app.put('/api/me/availability', auth, async (req, res) => {
 const MODE_LABEL = { online: 'Online', in_person: 'In person' };
 
 const shapeBooking = (b, viewerId) => {
-  const { provider_email, client_email, ...rest } = b; // never send other people's email addresses
+  const { provider_email, client_email, provider_tz, client_tz, ...rest } = b; // never send other people's email addresses or zones
   return { ...rest, past: isPast(b.date, b.end_min), cal: calLinks(b, viewerId, APP_URL) };
 };
 
@@ -906,7 +918,8 @@ function bookingChanged(idOrIds) {
         to: b[`${role}_email`], subject: list.length > 1 ? `${subject} (${list.length} sessions)` : subject, invite,
         ...layout({
           heading, button, url: `${APP_URL}/bookings`,
-          intro: `${intro} ${b.skill_title}: ${invite.when}, ${MODE_LABEL[b.mode].toLowerCase()}.`,
+          intro: `${intro} ${b.skill_title}: ${invite.when} (India time), ${MODE_LABEL[b.mode].toLowerCase()}.${
+            localWhen(b.date, b.start_min, b[`${role}_tz`]) ? ` In your time zone that's ${localWhen(b.date, b.start_min, b[`${role}_tz`])}${list.length > 1 ? ' for the first one' : ''}.` : ''}`,
           outro: 'The calendar invite attached to this email keeps your calendar up to date.',
         }),
       }).catch(mailError);

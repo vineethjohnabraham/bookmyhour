@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { addToCalendar } from '../calendar-ui.js';
 import { state, refreshCounts } from '../state.js';
-import { $, esc, icon, cat, money, fmtMin, dateObj, modeLabel, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
+import { $, esc, icon, cat, money, fmtSlot, localDate, isIST, tzName, dateObj, modeLabel, needLogin, openModal, confirmModal, toast, busy, pageBand } from '../ui.js';
 
 export async function bookings(el, { params, signal }) {
   if (!state.me) return needLogin(el, 'Log in to see your bookings');
@@ -84,8 +84,8 @@ function fixture(b, tab, seriesList) {
   const other = tab === 'requests'
     ? { id: b.client_id, name: b.client_name }
     : { id: b.provider_id, name: b.provider_name };
-  const d = dateObj(b.date);
-  const [h, ap] = fmtMin(b.start_min).split(' ');
+  const d = dateObj(localDate(b.date, b.start_min));
+  const [h, ap] = fmtSlot(b.date, b.start_min, { dayNote: false }).split(' ');
   const [cls, label] = b.status === 'confirmed' && b.past ? ['done', 'Completed'] :
     b.status === 'pending' && b.past ? ['cancelled', 'Expired'] :
     [b.status, { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' }[b.status]];
@@ -128,7 +128,7 @@ function fixture(b, tab, seriesList) {
       <h3>${esc(b.skill_title)}</h3>
       <div class="fx-meta">
         <span>${icon(tab === 'requests' ? 'user' : b.category, 15)} ${tab === 'requests' ? 'Client' : esc(cat(b.category).name)}: <a href="/member/${other.id}">${esc(other.name)}</a></span>
-        <span>${icon('clock', 15)} ${fmtMin(b.start_min)} – ${fmtMin(b.end_min)}</span>
+        <span>${icon('clock', 15)} ${fmtSlot(b.date, b.start_min, { dayNote: false })} – ${fmtSlot(b.date, b.end_min, { dayNote: false })}${isIST() ? '' : ` ${esc(tzName())}`}</span>
         <span>${modeLabel(b.mode)}</span>
         <span>${icon('wallet', 15)} ${money(b.price)}</span>
       </div>

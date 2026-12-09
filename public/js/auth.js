@@ -146,7 +146,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     try {
       const r = mode === 'login'
         ? await api('/auth/login', { method: 'POST', body: { email: f.email, password: f.password } })
-        : await api('/auth/signup', { method: 'POST', body: { ...f, is_provider: f.goal === 'offer' } });
+        : await api('/auth/signup', { method: 'POST', body: { ...f, is_provider: f.goal === 'offer', timezone: localStorage.getItem('bmh-tz') || '' } });
       if (f.newPractice) await refreshPractices(); // their new practice is now listed for everyone
       setMe(r.user, r.counts);
       m.close();

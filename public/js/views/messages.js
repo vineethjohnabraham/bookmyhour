@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { state, refreshCounts } from '../state.js';
-import { $, esc, icon, avatar, place, timeAgo, needLogin, toast, navigate } from '../ui.js';
+import { $, esc, icon, avatar, place, timeAgo, fmtStamp, needLogin, toast, navigate } from '../ui.js';
 
 const QUICK = ['Hi there!', 'Is this time okay for you?', 'What should I bring?', 'Thank you so much!'];
 
@@ -102,7 +102,7 @@ export async function messages(el, { match, signal }) {
       msgsEl.insertAdjacentHTML('beforeend', `<div class="day-sep">${dayLabel(msg.created_at)}</div>`);
     }
     const mine = msg.from_id === state.me.id;
-    const time = new Date(msg.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+    const time = fmtStamp(msg.created_at, { hour: 'numeric', minute: '2-digit' });
     const cls = msg.kind === 'booking' ? 'sys' : mine ? 'me' : 'them';
     msgsEl.insertAdjacentHTML('beforeend', msg.kind === 'booking'
       ? `<div class="bubble sys"><span class="sys-label">${icon('calendar', 14)} Booking update</span><br>${esc(msg.body)}<br><a href="/bookings">View bookings ${icon('arrowRight', 14)}</a><time>${time}</time></div>`
