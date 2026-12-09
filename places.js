@@ -89,6 +89,62 @@ function toPlace(f) {
 
 const cache = new Map(); // query -> { at, places }
 
+// Photon first; after it fails, skip it for 5 minutes so searches don't wait on a dead server.
+let photonDownUntil = 0;
+async function photon(query) {
+  if (Date.now() < photonDownUntil) throw new Error('still down');
+  try {
+    const url = `${ENDPOINT}?${new URLSearchParams({ q: query, limit: '15', lang: 'en', bbox: INDIA_BBOX })}`;
+    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    return await res.json();
+  } catch (e) {
+    photonDownUntil = Date.now() + 5 * 60e3;
+    throw e;
+  }
+}
+
+// Backup: OpenStreetMap's Nominatim, at most one request a second (its usage policy),
+// with results reshaped to look like Photon's so the same rules pick city and locality.
+const NOMINATIM = process.env.PLACES_FALLBACK_URL || 'https://nominatim.openstreetmap.org/search';
+let nominatimGate = Promise.resolve();
+let nominatimLast = 0;
+function nominatim(query) {
+  const job = nominatimGate.then(async () => {
+    const wait = nominatimLast + 1100 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    nominatimLast = Date.now();
+    const url = `${NOMINATIM}?${new URLSearchParams({
+      q: query, format: 'jsonv2', limit: '12', addressdetails: '1', countrycodes: 'in',
+      layer: 'address', featureType: 'settlement', 'accept-language': 'en' })}`;
+    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
+    if (!res.ok) throw new Error(`place search ${res.status}`);
+    const rows = await res.json();
+    return {
+      features: rows.map((r) => {
+        const a = r.address || {};
+        const kind = r.addresstype || r.type;
+        const town = a.city || a.town || '';
+        return {
+          geometry: { coordinates: [Number(r.lon), Number(r.lat)] },
+          properties: {
+            countrycode: String(a.country_code || '').toUpperCase(),
+            osm_value: kind,
+            name: r.name,
+            state: a.state,
+            // Photon leaves "city" out when the result is the city itself
+            city: CITY_KINDS.has(kind) && town === r.name ? undefined : town || undefined,
+            county: a.county,
+            district: a.state_district,
+          },
+        };
+      }),
+    };
+  });
+  nominatimGate = job.catch(() => {});
+  return job;
+}
+
 /** Up to 6 real places in India matching what someone typed. */
 export async function searchPlaces(q) {
   const query = String(q || '').trim().replace(/\s+/g, ' ').slice(0, 80);
@@ -96,10 +152,14 @@ export async function searchPlaces(q) {
   const key = query.toLowerCase();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 24 * 3600e3) return hit.places;
-  const url = `${ENDPOINT}?${new URLSearchParams({ q: query, limit: '15', lang: 'en', bbox: INDIA_BBOX })}`;
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
-  if (!res.ok) throw new Error(`place search ${res.status}`);
-  const data = await res.json();
+  let data;
+  try {
+    data = await photon(query);
+  } catch (e) {
+    // Photon's free public server goes down now and then: use OpenStreetMap's own search instead
+    if (e.message !== 'still down') console.error(`Place search: Photon failed (${e.message}); using Nominatim for 5 minutes`);
+    data = await nominatim(query);
+  }
   const seen = new Set();
   const places = [];
   for (const f of data.features || []) {
