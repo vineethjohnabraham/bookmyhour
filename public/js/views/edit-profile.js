@@ -11,6 +11,8 @@ import { practicePicker, wirePracticePicker, refreshPractices } from '../practic
  * Crop a picked image to a square (biased towards the top for portraits, where
  * faces usually are), shrink it to at most 480px and re-encode as JPEG.
  */
+const fmtPhone = (p) => String(p || '').replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2');
+
 export async function squareJpeg(file, size = 480) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error('Please choose a JPG, PNG or WebP photo');
   if (file.size > 20 * 1024 * 1024) throw new Error('That photo is over 20 MB. Please choose a smaller one.');
@@ -68,6 +70,7 @@ export async function editProfile(el) {
           </div>
         </div>
         <label class="field"><span>Name</span><input name="name" value="${esc(me.name)}" maxlength="60" required></label>
+        <label class="field"><span>Mobile number <small>(private: only you and the site admin see it)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="${esc(fmtPhone(me.phone))}" placeholder="e.g. 98765 43210" ${me.phone ? 'required' : ''}></label>
         <label class="field"><span>Tagline</span><input name="tagline" value="${esc(me.tagline)}" maxlength="120" placeholder="e.g. Certified yoga teacher · Gentle classes for all ages"></label>
         <label class="field"><span>About you</span><textarea name="bio" maxlength="1500" placeholder="Your story, experience and what people can expect.">${esc(me.bio)}</textarea></label>
         <div class="field"><span>Your area</span>${placeInput({ value: [me.locality, me.city].filter(Boolean).join(', ') })}</div>
@@ -294,6 +297,7 @@ export async function editProfile(el) {
         method: 'PUT',
         body: {
           name: fd.get('name'), tagline: fd.get('tagline'), bio: fd.get('bio'),
+          ...(String(fd.get('phone') || '').trim() && { phone: fd.get('phone') }),
           languages: fd.get('languages'), interests: fd.getAll('interests'),
           is_provider: fd.has('is_provider'),
           show_points: fd.has('show_points'),

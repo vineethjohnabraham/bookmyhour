@@ -4,6 +4,7 @@ import { state, setMe } from '../state.js';
 import { $, esc, icon, avatar, money, fmtMin, fmtDate, openModal, confirmModal, toast, busy, pageBand, needLogin, navigate, cat } from '../ui.js';
 import { squareJpeg } from './edit-profile.js';
 
+const fmtPhone = (p) => String(p || '').replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2');
 const STATUS = { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
 
 export async function adminPage(el, { params }) {
@@ -143,7 +144,7 @@ async function approvals(body, show = 'pending') {
         ${avatar(u, 'md')}
         <div class="a-main">
           <div><b>${esc(u.name)}</b>${u.email_verified ? '<span class="a-tag">Email confirmed</span>' : '<span class="a-tag warn">Email not confirmed</span>'}</div>
-          <small>${esc(u.email)}</small>
+          <small>${esc(u.email)}${u.phone ? ` · <a href="tel:${esc(u.phone)}">${esc(fmtPhone(u.phone))}</a>` : ''}</small>
           <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner${u.interests ? ` (${esc(cat(u.interests.split(',')[0]).name)})` : ''}${u.skill_count ? `, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : ''}` : 'Member, here to book'} · joined ${joined(u.created_at)}</small>
           ${u.tagline ? `<small>“${esc(u.tagline)}”</small>` : ''}
         </div>
@@ -209,7 +210,7 @@ async function people(body) {
         ${avatar(u, 'md')}
         <div class="a-main">
           <div><b>${esc(u.name)}</b>${u.is_admin ? '<span class="a-tag admin">Admin</span>' : ''}${u.is_demo ? '<span class="a-tag">Sample</span>' : ''}${u.email_verified ? '' : '<span class="a-tag warn">Not confirmed</span>'}${u.approval === 'pending' ? '<span class="a-tag pending">Waiting approval</span>' : u.approval === 'rejected' ? '<span class="a-tag rejected">Rejected</span>' : ''}</div>
-          <small>${esc(u.email)}</small>
+          <small>${esc(u.email)}${u.phone ? ` · <a href="tel:${esc(u.phone)}">${esc(fmtPhone(u.phone))}</a>` : ' · no phone'}</small>
           <small>${[u.locality, u.city].filter(Boolean).map(esc).join(', ') || 'No location'} · ${u.is_provider || u.skill_count ? `Practitioner, ${u.skill_count} session${u.skill_count === 1 ? '' : 's'}` : 'Member'} · ${u.booking_count} booking${u.booking_count === 1 ? '' : 's'} · joined ${new Date(u.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
         </div>
         <div class="a-actions">
@@ -253,6 +254,7 @@ async function editUser(u, reload) {
         <label class="field"><span>Name</span><input name="name" value="${esc(user.name)}" maxlength="60" required></label>
         <label class="field"><span>Email</span><input name="email" type="email" value="${esc(user.email)}" maxlength="120" required></label>
       </div>
+      <label class="field"><span>Mobile number</span><input name="phone" type="tel" inputmode="tel" value="${esc(fmtPhone(user.phone))}" maxlength="20" placeholder="e.g. 98765 43210"></label>
       <label class="field"><span>Tagline</span><input name="tagline" value="${esc(user.tagline)}" maxlength="120"></label>
       <label class="field"><span>About</span><textarea name="bio" maxlength="1500">${esc(user.bio)}</textarea></label>
       <div class="row">

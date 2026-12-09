@@ -19,6 +19,7 @@ import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
 import { pointsFor, LEVELS, POINTS_PER_30_MIN } from './points.js';
+import { normalisePhone, formatPhone, PHONE_HELP } from './phone.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
@@ -120,8 +121,9 @@ const getUser = async (id) => shapeUser(await one(`SELECT ${USER_COLS} FROM user
 const getMe = async (id) => {
   const u = await getUser(id);
   if (u) {
-    const p = await one('SELECT email, email_verified, approval FROM users WHERE id = ?', id);
+    const p = await one('SELECT email, email_verified, approval, phone FROM users WHERE id = ?', id);
     u.email = p.email;
+    u.phone = p.phone || '';
     u.approval = p.approval || 'approved';
     u.email_verified = !!p.email_verified;
     u.is_admin = u.email_verified && isAdminEmail(p.email);
@@ -289,6 +291,7 @@ function notifyNewMember(u) {
     const details = [
       `Name: ${u.name}`,
       `Email: ${u.email}`,
+      `Phone: ${u.phone ? formatPhone(u.phone) : 'not given'}`,
       `City: ${[u.locality, u.city].filter(Boolean).join(', ') || 'not given'}`,
       `Joined as: ${u.isProvider ? 'Practitioner (wants to be booked)' : 'Member (here to book / learn)'}`,
       `Signed up with: ${u.method}`,
@@ -319,8 +322,9 @@ function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, h
     return;
   }
   (async () => {
-    const c = await one('SELECT id, name, email, city, locality FROM users WHERE id = ?', clientId);
-    const p = await one('SELECT id, name, email, is_demo FROM users WHERE id = ?', skill.user_id);
+    const c = await one('SELECT id, name, email, phone, city, locality FROM users WHERE id = ?', clientId);
+    const p = await one('SELECT id, name, email, phone, is_demo FROM users WHERE id = ?', skill.user_id);
+    const tel = (u) => (u.phone ? `, ${formatPhone(u.phone)}` : '');
     const where = (u) => [u.locality, u.city].filter(Boolean).join(', ');
     await sendMail({
       to: alertEmails().join(', '),
@@ -328,8 +332,8 @@ function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, h
       ...layout({
         heading: `${c.name} asked ${p.name} for a session`,
         intro: [
-          `Member: ${c.name} (${c.email})${where(c) ? `, ${where(c)}` : ''}`,
-          `Practitioner: ${p.name} (${p.email})${p.is_demo ? ' · sample account' : ''}`,
+          `Member: ${c.name} (${c.email}${tel(c)})${where(c) ? `, ${where(c)}` : ''}`,
+          `Practitioner: ${p.name} (${p.email}${tel(p)})${p.is_demo ? ' · sample account' : ''}`,
           `Session: ${skill.title} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${Number(skill.price).toLocaleString('en-IN')}${ids.length > 1 ? ' each' : ''}`,
           `When: ${howOften}${ids.length > 1 ? ` (${ids.length} sessions)` : ''}`,
           ...(note ? [`Note: “${note}”`] : []),
@@ -385,6 +389,8 @@ app.post('/api/auth/signup', async (req, res) => {
   const name = text(b.name, 60, { required: true, label: 'Name' });
   const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Please enter a valid email address');
+  const phone = normalisePhone(b.phone);
+  if (!phone) fail(400, String(b.phone ?? '').trim() ? PHONE_HELP : 'Please enter your mobile number');
   const password = newPassword(b.password);
   const place = readPlace(b);
   const { city, locality } = place || { city: '', locality: '' };
@@ -405,13 +411,13 @@ app.post('/api/auth/signup', async (req, res) => {
 
   const hash = await bcrypt.hash(password, 10);
   const r = await run(
-    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved',
+    "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved', phone,
   ).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
   sendVerifyEmail({ id, name, email }).catch(mailError);
-  notifyNewMember({ id, name, email, city, locality, isProvider: !!b.is_provider, method: 'Email and password', pending: needsApproval() });
+  notifyNewMember({ id, name, email, phone, city, locality, isProvider: !!b.is_provider, method: 'Email and password', pending: needsApproval() });
   res.status(201).json({ user: await getMe(id), counts: { unread: 0, pending: 0 } });
 });
 
@@ -729,6 +735,11 @@ app.put('/api/me', auth, async (req, res) => {
   await run(`UPDATE users SET name = ?, tagline = ?, bio = ?, languages = ?, interests = ?, avatar_hue = ?, is_provider = ? WHERE id = ?`,
     name, tagline, bio, languages, [...new Set(interests)].join(','), hue, b.is_provider ? 1 : 0, req.uid);
   if (typeof b.show_points === 'boolean') await run('UPDATE users SET show_points = ? WHERE id = ?', b.show_points ? 1 : 0, req.uid);
+  if (typeof b.phone === 'string') {
+    const phone = normalisePhone(b.phone);
+    if (!phone) fail(400, b.phone.trim() ? PHONE_HELP : 'Please enter your mobile number');
+    await run('UPDATE users SET phone = ? WHERE id = ?', phone, req.uid);
+  }
   // Location only changes when they picked a new place (or cleared it)
   if ('place' in b) {
     const place = readPlace(b);
@@ -1186,7 +1197,7 @@ if (DEV_MAIL) {
 
 // ---------- admin ----------
 registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
-  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto });
+  mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------
 app.get('/robots.txt', async (req, res) => {

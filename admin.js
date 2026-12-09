@@ -11,7 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
-  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -79,8 +79,8 @@ export function registerAdmin(app, h) {
     const where = [];
     const params = [];
     if (q) {
-      where.push('(LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(u.locality) LIKE ? OR LOWER(u.city) LIKE ?)');
-      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+      where.push('(LOWER(u.name) LIKE ? OR LOWER(u.email) LIKE ? OR LOWER(u.locality) LIKE ? OR LOWER(u.city) LIKE ? OR u.phone LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q.replace(/\D/g, '') || q}%`);
     }
     if (filter === 'demo') where.push('u.is_demo = 1');
     if (filter === 'real') where.push('u.is_demo = 0');
@@ -88,7 +88,7 @@ export function registerAdmin(app, h) {
     if (filter === 'pending') where.push("u.approval = 'pending'");
     if (filter === 'rejected') where.push("u.approval = 'rejected'");
     const users = await all(`
-      SELECT u.id, u.name, u.email, u.city, u.locality, u.is_provider, u.email_verified, u.is_demo, u.photo, u.avatar_hue, u.created_at, u.approval,
+      SELECT u.id, u.name, u.email, u.phone, u.city, u.locality, u.is_provider, u.email_verified, u.is_demo, u.photo, u.avatar_hue, u.created_at, u.approval,
         (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count,
         (SELECT COUNT(*) FROM bookings b WHERE b.provider_id = u.id OR b.client_id = u.id) AS booking_count
       FROM users u ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -98,7 +98,7 @@ export function registerAdmin(app, h) {
 
   app.get('/api/admin/users/:id', admin, async (req, res) => {
     const id = idParam(req.params.id);
-    const u = await one(`SELECT id, name, email, tagline, bio, city, locality, languages, interests, is_provider, email_verified, is_demo, photo, avatar_hue, created_at
+    const u = await one(`SELECT id, name, email, phone, tagline, bio, city, locality, languages, interests, is_provider, email_verified, is_demo, photo, avatar_hue, created_at
                          FROM users WHERE id = ?`, id);
     if (!u) fail(404, 'User not found');
     u.skills = await all('SELECT id, category, title, price, duration, mode FROM skills WHERE user_id = ? AND active = 1 ORDER BY id', id);
@@ -118,6 +118,11 @@ export function registerAdmin(app, h) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Please enter a valid email address');
     if (await one('SELECT id FROM users WHERE email = ? AND id <> ?', email, id)) fail(409, 'Another account already uses that email');
     const city = text(b.city, 40, { label: 'City' });
+    if (typeof b.phone === 'string') {
+      const phone = b.phone.trim() ? normalisePhone(b.phone) : '';
+      if (phone === null) fail(400, PHONE_HELP);
+      await run('UPDATE users SET phone = ? WHERE id = ?', phone, id);
+    }
     await run(`UPDATE users SET name = ?, email = ?, tagline = ?, bio = ?, city = ?, locality = ?, languages = ?, is_provider = ?, email_verified = ? WHERE id = ?`,
       text(b.name, 60, { required: true, label: 'Name' }), email, text(b.tagline, 120, { label: 'Tagline' }), text(b.bio, 1500, { label: 'About' }),
       city, text(b.locality, 60, { label: 'Locality' }), text(b.languages, 100, { label: 'Languages' }),
@@ -280,7 +285,7 @@ export function registerAdmin(app, h) {
   app.get('/api/admin/approvals', admin, async (req, res) => {
     const show = req.query.show === 'rejected' ? 'rejected' : 'pending';
     const users = await all(`
-      SELECT u.id, u.name, u.email, u.city, u.locality, u.tagline, u.interests, u.is_provider, u.email_verified, u.photo, u.avatar_hue, u.handle, u.created_at,
+      SELECT u.id, u.name, u.email, u.phone, u.city, u.locality, u.tagline, u.interests, u.is_provider, u.email_verified, u.photo, u.avatar_hue, u.handle, u.created_at,
         (SELECT COUNT(*) FROM skills s WHERE s.user_id = u.id AND s.active = 1) AS skill_count
       FROM users u WHERE u.approval = ? ORDER BY u.id ${show === 'pending' ? 'ASC' : 'DESC'} LIMIT 500`, show);
     res.json({ users });
@@ -309,10 +314,10 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-hei
   const expired = () => page('Link expired', `<h1>This link has expired or was already used</h1>
     <p>Approval links work for 14 days, and only until the person is approved or rejected.</p><p>You can see everyone waiting on the admin page.</p>${adminLink}`);
   const details = async (id) => {
-    const u = await one('SELECT id, name, email, city, locality, is_provider, interests, approval, created_at FROM users WHERE id = ?', id);
+    const u = await one('SELECT id, name, email, phone, city, locality, is_provider, interests, approval, created_at FROM users WHERE id = ?', id);
     const practice = u.interests ? (await listCategories()).find((c) => c.id === u.interests.split(',')[0])?.name : '';
     const joined = new Date(String(u.created_at).replace(' ', 'T') + (/[zZ+]/.test(String(u.created_at)) ? '' : 'Z'));
-    return { u, html: `<dl><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Email</dt><dd>${esc(u.email)}</dd>
+    return { u, html: `<dl><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Email</dt><dd>${esc(u.email)}</dd><dt>Phone</dt><dd>${u.phone ? `<a href="tel:${esc(u.phone)}">${esc(u.phone.replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2'))}</a>` : 'Not given'}</dd>
       <dt>Location</dt><dd>${esc([u.locality, u.city].filter(Boolean).join(', ') || 'Not given')}</dd>
       <dt>Joined as</dt><dd>${u.is_provider ? `Practitioner${practice ? ` (${esc(practice)})` : ''}` : 'Member (to book)'}</dd>
       <dt>Joined</dt><dd>${esc(isNaN(joined) ? '' : joined.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }))}</dd></dl>` };

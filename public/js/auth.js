@@ -19,6 +19,9 @@ export function openAuth(mode = 'login', { onDone } = {}) {
           <label class="field"><span>Your name</span><input name="name" autocomplete="name" placeholder="e.g. Priya Sharma"></label>
         </div>
         <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" required></label>
+        <div data-only="signup">
+          <label class="field"><span>Mobile number <small>(private, never shown on your page)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 98765 43210"></label>
+        </div>
         <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" placeholder="At least 8 characters" required></label>
         <p data-only="login" style="margin:-.5rem 0 1rem;text-align:right"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></p>
         <div data-only="signup">
@@ -120,6 +123,9 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     errBox.hidden = true;
     const f = Object.fromEntries(new FormData(form));
     if (mode === 'signup') {
+      const digits = String(f.phone || '').replace(/\D/g, '');
+      if (!digits) { errBox.textContent = 'Please enter your mobile number'; errBox.hidden = false; return; }
+      if (digits.length < 8 || digits.length > 15) { errBox.textContent = 'Please enter a valid mobile number, e.g. 98765 43210'; errBox.hidden = false; return; }
       const loc = placeState();
       if (loc.pending) { errBox.textContent = 'Please choose your area from the suggestions list, or leave it empty.'; errBox.hidden = false; return; }
       if (loc.place) f.place = loc.place;
