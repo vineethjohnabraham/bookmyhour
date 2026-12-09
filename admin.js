@@ -60,6 +60,13 @@ export function registerAdmin(app, h) {
       sessions: await n('SELECT COUNT(*) AS n FROM skills WHERE active = 1'),
       messages: await n('SELECT COUNT(*) AS n FROM messages'),
       reviews: await n('SELECT COUNT(*) AS n FROM reviews'),
+      latestRequests: await all(`
+        SELECT b.id, b.date, b.start_min, b.status, b.created_at, b.series_id, s.title,
+               c.id AS client_id, c.name AS client_name, p.id AS provider_id, p.name AS provider_name,
+               (SELECT COUNT(*) FROM bookings x WHERE x.series_id = b.series_id) AS series_count
+        FROM bookings b JOIN skills s ON s.id = b.skill_id JOIN users c ON c.id = b.client_id JOIN users p ON p.id = b.provider_id
+        WHERE b.series_id IS NULL OR b.id = (SELECT MIN(y.id) FROM bookings y WHERE y.series_id = b.series_id)
+        ORDER BY b.id DESC LIMIT 10`),
       topLocalities: await all("SELECT locality, COUNT(*) AS n FROM users WHERE locality <> '' GROUP BY locality ORDER BY n DESC LIMIT 8"),
       signupsByDay: await all('SELECT SUBSTR(created_at, 1, 10) AS day, COUNT(*) AS n FROM users WHERE created_at >= ? GROUP BY SUBSTR(created_at, 1, 10) ORDER BY day', new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 19) + 'Z'),
     });

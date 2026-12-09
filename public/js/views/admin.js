@@ -54,6 +54,15 @@ async function overview(body) {
       ${tile(s.messages, 'Messages sent')}
       ${tile(s.reviews, 'Reviews')}
     </div>
+    <h2 class="a-h">Latest booking requests</h2>
+    ${s.latestRequests.length ? `<div class="a-list a-requests">${s.latestRequests.map((b) => `
+      <div class="a-row">
+        <div class="a-main">
+          <div><a href="/member/${b.client_id}" target="_blank" rel="noopener"><b>${esc(b.client_name)}</b></a> asked <a href="/member/${b.provider_id}" target="_blank" rel="noopener"><b>${esc(b.provider_name)}</b></a> for <b>${esc(b.title)}</b> <span class="status ${b.status}">${STATUS[b.status]}</span></div>
+          <small>${b.series_id ? `${b.series_count} repeating sessions from ` : ''}${fmtDate(b.date)} at ${fmtMin(b.start_min)} · requested ${new Date(b.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small>
+        </div>
+      </div>`).join('')}</div>
+      <p class="small"><a class="more-link" href="/admin?tab=bookings">See all bookings</a></p>` : '<p class="muted">No booking requests yet.</p>'}
     <h2 class="a-h">Email check</h2>
     <div id="a-mail" class="panel a-mail"><p class="muted">Loading…</p></div>
     ${s.topLocalities.length ? `<h2 class="a-h">Top localities</h2>
@@ -378,9 +387,9 @@ async function bookings(body) {
       <div class="a-row">
         <div class="a-date"><b>${new Date(`${b.date}T00:00:00`).getDate()}</b><small>${new Date(`${b.date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short' })}</small></div>
         <div class="a-main">
-          <div><b>${esc(b.title)}</b> <span class="status ${b.status}">${STATUS[b.status]}</span></div>
+          <div><a href="/member/${b.client_id}" target="_blank" rel="noopener"><b>${esc(b.client_name)}</b></a> asked <a href="/member/${b.provider_id}" target="_blank" rel="noopener"><b>${esc(b.provider_name)}</b></a> for <b>${esc(b.title)}</b> <span class="status ${b.status}">${STATUS[b.status]}</span></div>
           <small>${fmtDate(b.date)} · ${fmtMin(b.start_min)}–${fmtMin(b.end_min)} · ${b.mode === 'online' ? 'Online' : 'In person'} · ${money(b.price)}</small>
-          <small>Practitioner: <a href="/member/${b.provider_id}" target="_blank" rel="noopener">${esc(b.provider_name)}</a> · Client: <a href="/member/${b.client_id}" target="_blank" rel="noopener">${esc(b.client_name)}</a> (${esc(b.client_email)})</small>
+          <small>Member: ${esc(b.client_email)} · requested ${new Date(b.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small>
           ${b.note ? `<small>“${esc(b.note)}”</small>` : ''}
         </div>
         <div class="a-actions">${['pending', 'confirmed'].includes(b.status) ? `<button class="btn btn-sm btn-danger" data-cancel="${b.id}">Cancel</button>` : ''}</div>

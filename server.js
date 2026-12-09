@@ -312,6 +312,38 @@ function notifyNewMember(u) {
   })().catch(mailError);
 }
 
+// Site owner alert for every booking request: who asked whom, for which session and when.
+function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, howOften }) {
+  if (!alertEmails().length) {
+    mailLog(`SKIPPED  booking alert (${skill.title}): no admin alert address set`);
+    return;
+  }
+  (async () => {
+    const c = await one('SELECT id, name, email, city, locality FROM users WHERE id = ?', clientId);
+    const p = await one('SELECT id, name, email, is_demo FROM users WHERE id = ?', skill.user_id);
+    const where = (u) => [u.locality, u.city].filter(Boolean).join(', ');
+    await sendMail({
+      to: alertEmails().join(', '),
+      subject: `Booking request: ${c.name} → ${p.name} (${skill.title})`,
+      ...layout({
+        heading: `${c.name} asked ${p.name} for a session`,
+        intro: [
+          `Member: ${c.name} (${c.email})${where(c) ? `, ${where(c)}` : ''}`,
+          `Practitioner: ${p.name} (${p.email})${p.is_demo ? ' · sample account' : ''}`,
+          `Session: ${skill.title} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${Number(skill.price).toLocaleString('en-IN')}${ids.length > 1 ? ' each' : ''}`,
+          `When: ${howOften}${ids.length > 1 ? ` (${ids.length} sessions)` : ''}`,
+          ...(note ? [`Note: “${note}”`] : []),
+          '',
+          `Status: waiting for ${p.name} to accept. They have been emailed too.`,
+        ].join('\n'),
+        button: 'See it in the admin page',
+        url: `${APP_URL}/admin?tab=bookings`,
+        outro: 'You get this email for every booking request because your address is set to receive admin alerts for the site.',
+      }),
+    });
+  })().catch(mailError);
+}
+
 async function counts(uid) {
   return {
     unread: (await one('SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND is_read = 0', uid)).n,
@@ -957,6 +989,7 @@ app.post('/api/bookings', auth, async (req, res) => {
     (note ? `\n“${note}”` : ''), 'booking');
   io.to(`u${skill.user_id}`).emit('booking', { id: ids[0], type: 'new' });
   bookingChanged(ids); // one email (with every date in the calendar invite) for the whole series
+  notifyBookingRequest({ ids, clientId: req.uid, skill, date, start, mode, note, howOften });
 
   const booking = await bookingForCal(ids[0]);
   res.status(201).json({
