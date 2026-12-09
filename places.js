@@ -89,17 +89,17 @@ function toPlace(f) {
 
 const cache = new Map(); // query -> { at, places }
 
-// Photon first; after it fails, skip it for 5 minutes so searches don't wait on a dead server.
+// Photon first; after it fails, skip it for 15 minutes so searches don't wait on a dead server.
 let photonDownUntil = 0;
 async function photon(query) {
   if (Date.now() < photonDownUntil) throw new Error('still down');
   try {
     const url = `${ENDPOINT}?${new URLSearchParams({ q: query, limit: '15', lang: 'en', bbox: INDIA_BBOX })}`;
-    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(2500) });
     if (!res.ok) throw new Error(`status ${res.status}`);
     return await res.json();
   } catch (e) {
-    photonDownUntil = Date.now() + 5 * 60e3;
+    photonDownUntil = Date.now() + 15 * 60e3;
     throw e;
   }
 }
@@ -117,9 +117,21 @@ function nominatim(query) {
     const url = `${NOMINATIM}?${new URLSearchParams({
       q: query, format: 'jsonv2', limit: '12', addressdetails: '1', countrycodes: 'in',
       layer: 'address', featureType: 'settlement', 'accept-language': 'en' })}`;
-    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
-    if (!res.ok) throw new Error(`place search ${res.status}`);
-    const rows = await res.json();
+    // Slow now and then from shared hosting: allow 5 seconds, and try once more if it times out or errors
+    let rows;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
+        if (!res.ok) throw Object.assign(new Error(`Nominatim ${res.status}`), { status: res.status });
+        rows = await res.json();
+        break;
+      } catch (e) {
+        console.error(`Place search: Nominatim attempt ${attempt} failed (${e.message})`);
+        if (attempt >= 2 || (e.status >= 400 && e.status < 500 && e.status !== 429)) throw e;
+        await new Promise((r) => setTimeout(r, 1200));
+        nominatimLast = Date.now();
+      }
+    }
     return {
       features: rows.map((r) => {
         const a = r.address || {};
@@ -157,7 +169,7 @@ export async function searchPlaces(q) {
     data = await photon(query);
   } catch (e) {
     // Photon's free public server goes down now and then: use OpenStreetMap's own search instead
-    if (e.message !== 'still down') console.error(`Place search: Photon failed (${e.message}); using Nominatim for 5 minutes`);
+    if (e.message !== 'still down') console.error(`Place search: Photon failed (${e.message}); using Nominatim for 15 minutes`);
     data = await nominatim(query);
   }
   const seen = new Set();

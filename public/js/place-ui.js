@@ -62,13 +62,23 @@ export function wirePlace(root) {
     if (q.length < 2) { close(); return; }
     say('<span class="muted">Searching…</span>');
     try {
-      const r = await api(`/places?q=${encodeURIComponent(q)}`);
+      let r;
+      try {
+        r = await api(`/places?q=${encodeURIComponent(q)}`);
+      } catch (e) {
+        // The map service hiccups now and then: wait a moment and try once more
+        if (mine !== seq || e.status === 429) throw e;
+        say('<span class="muted">Still searching…</span>');
+        await new Promise((res) => setTimeout(res, 1500));
+        if (mine !== seq) return;
+        r = await api(`/places?q=${encodeURIComponent(q)}`);
+      }
       if (mine !== seq) return;
       results = r.places;
       active = results.length ? 0 : -1;
       if (results.length) { render(); say(''); } else { close(); say(`${icon('x', 15)} No places found. Try another spelling, or a nearby area or city.`, 'bad'); }
     } catch (e) {
-      if (mine === seq) { close(); say(esc(e.message), 'bad'); }
+      if (mine === seq) { close(); say(e.status === 429 ? esc(e.message) : 'Area search is busy right now. Try again in a moment, or leave this empty and add your area later from your profile.', 'bad'); }
     }
   }
 
@@ -77,7 +87,7 @@ export function wirePlace(root) {
     changed = input.value.trim() === '' && original !== '';
     if (!input.value.trim()) { close(); say(original ? '<span class="muted">Your location will be removed when you save.</span>' : ''); return; }
     clearTimeout(timer);
-    timer = setTimeout(search, 250);
+    timer = setTimeout(search, 450);
   });
   input.addEventListener('keydown', (e) => {
     if (list.hidden) return;
