@@ -11,7 +11,7 @@ import bcrypt from 'bcryptjs';
 import { Server } from 'socket.io';
 
 import fs from 'node:fs';
-import { one, all, run, tx, uploadDir, dialect } from "./db.js";
+import { one, all, run, tx, uploadDir, dialect, NO_PHONE } from "./db.js";
 import { CITIES, MODES, DURATIONS } from './constants.js';
 import { ensureBuiltins, listCategories, categoryIds, getOrCreateCategory, suggestCategories, findCategory } from './categories.js';
 import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast } from './time.js';
@@ -393,6 +393,7 @@ app.post('/api/auth/signup', async (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Please enter a valid email address');
   const phone = normalisePhone(b.phone);
   if (!phone) fail(400, String(b.phone ?? '').trim() ? PHONE_HELP : 'Please enter your mobile number');
+  await phoneFree(phone);
   const password = newPassword(b.password);
   const timezone = cleanTz(b.timezone);
   const place = readPlace(b);
@@ -416,7 +417,7 @@ app.post('/api/auth/signup', async (req, res) => {
   const r = await run(
     "INSERT INTO users (name, email, password_hash, city, locality, lat, lng, is_provider, avatar_hue, handle, interests, approval, phone, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     name, email, hash, city, locality, place?.lat ?? null, place?.lng ?? null, b.is_provider ? 1 : 0, crypto.randomInt(0, 360), handle, interests, needsApproval() ? 'pending' : 'approved', phone, timezone,
-  ).catch(dupHandle);
+  ).catch(dupPhone).catch(dupHandle);
   const id = r.insertId;
   await login(req, id);
   sendVerifyEmail({ id, name, email }).catch(mailError);
@@ -492,7 +493,7 @@ app.post('/api/me/password', auth, async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
   const b = req.body || {};
-  const email = text(b.email, 120, { required: true, label: 'Email' }).toLowerCase();
+  const email = text(b.email, 120, { required: true, label: 'Email or mobile number' }).toLowerCase();
   const password = typeof b.password === 'string' ? b.password : '';
   if (limited(`login:${req.ip}`, 30, 15 * 60e3)) fail(429, 'Too many login attempts. Please wait a few minutes.');
   if (SUPERADMIN_PASSWORD && (email === SUPERADMIN_ID || email === SUPERADMIN_EMAIL)) {
@@ -502,11 +503,15 @@ app.post('/api/auth/login', async (req, res) => {
     await login(req, id);
     return res.json({ user: await getMe(id), counts: await counts(id) });
   }
-  const u = await one('SELECT id, password_hash, approval FROM users WHERE email = ?', email);
+  // An email address, or the mobile number they joined with (any common way of writing it)
+  const byPhone = !email.includes('@') && normalisePhone(email);
+  const u = byPhone
+    ? await one('SELECT id, password_hash, approval FROM users WHERE phone = ?', byPhone)
+    : await one('SELECT id, password_hash, approval FROM users WHERE email = ?', email);
   // Exact match first; then without stray spaces a phone keyboard may have added.
   const matches = u && ((await bcrypt.compare(password, u.password_hash)) ||
     (password !== password.trim() && (await bcrypt.compare(password.trim(), u.password_hash))));
-  if (!matches) fail(401, 'Email or password is incorrect');
+  if (!matches) fail(401, byPhone ? 'Mobile number or password is incorrect' : 'Email or password is incorrect');
   if (u.approval === 'rejected') fail(403, 'This account was not approved. If you think this is a mistake, write to hello@bookmyhour.in.');
   await login(req, u.id);
   res.json({ user: await getMe(u.id), counts: await counts(u.id) });
@@ -574,6 +579,17 @@ app.get('/api/categories/suggest', async (req, res) => {
 
 // ---------- page names (bookmyhour.in/<handle>) ----------
 // A unique index protects against two people saving the same name at the same moment.
+/** One account per mobile number. */
+async function phoneFree(phone, exceptId = 0) {
+  if (await one('SELECT 1 FROM users WHERE phone = ? AND id <> ?', phone, exceptId)) fail(409, PHONE_TAKEN);
+}
+const PHONE_TAKEN = 'This mobile number is already used by another account. Try logging in with it, or use a different number.';
+// Two sign-ups with the same number at the same moment: the database key stops the second one.
+const dupPhone = (e) => {
+  if (/duplicate|unique/i.test(e?.message || '') && /phone/i.test(e?.message || '')) fail(409, PHONE_TAKEN);
+  throw e;
+};
+
 const dupHandle = (e) => {
   if (/duplicate|unique/i.test(e?.message || '') && /handle/i.test(e?.message || '')) fail(409, 'That page name was just taken. Please choose another.');
   throw e;
@@ -750,7 +766,8 @@ app.put('/api/me', auth, async (req, res) => {
   if (typeof b.phone === 'string') {
     const phone = normalisePhone(b.phone);
     if (!phone) fail(400, b.phone.trim() ? PHONE_HELP : 'Please enter your mobile number');
-    await run('UPDATE users SET phone = ? WHERE id = ?', phone, req.uid);
+    await phoneFree(phone, req.uid);
+    await run('UPDATE users SET phone = ? WHERE id = ?', phone, req.uid).catch(dupPhone);
   }
   // Location only changes when they picked a new place (or cleared it)
   if ('place' in b) {
@@ -1209,7 +1226,8 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
-registerAdmin(app, { fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
+registerAdmin(app, {
+  NO_PHONE, phoneFree, fail, text, int, idParam, getMe, sendResetEmail, endSessions, ADMIN_EMAILS, isAdminEmail, SUPERADMIN_EMAIL, mailError, io, bookingChanged, createToken, findToken, sendMail, layout, APP_URL, limited,
   mailStatus: () => ({ smtp: smtpEnabled, host: process.env.SMTP_HOST || '', port: Number(process.env.SMTP_PORT) || 587, user: process.env.SMTP_USER || '', from: fromAddress, adminEmails: alertEmails(), alertSource: ADMIN_EMAILS.length ? 'env' : savedAlertEmails.length ? 'saved' : 'none', savedAlertEmails, appUrl: APP_URL, approval: needsApproval(), startedAt: STARTED_AT.toISOString(), settings: settingNames() }), readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP });
 
 // ---------- SEO: robots.txt, sitemap.xml and server-rendered page tags ----------

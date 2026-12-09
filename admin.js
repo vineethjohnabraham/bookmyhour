@@ -11,7 +11,7 @@ import { todayStr } from './time.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
-  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP } = h;
+  const { createToken, findToken, sendMail, layout, APP_URL, limited, mailStatus, readMailLog, saveAlertEmails, parseEmails, savePhoto, clearPhoto, normalisePhone, PHONE_HELP, NO_PHONE, phoneFree } = h;
 
   const isAdminId = async (id) => {
     if (!id) return false;
@@ -119,8 +119,9 @@ export function registerAdmin(app, h) {
     if (await one('SELECT id FROM users WHERE email = ? AND id <> ?', email, id)) fail(409, 'Another account already uses that email');
     const city = text(b.city, 40, { label: 'City' });
     if (typeof b.phone === 'string') {
-      const phone = b.phone.trim() ? normalisePhone(b.phone) : '';
-      if (phone === null) fail(400, PHONE_HELP);
+      const phone = b.phone.trim() ? normalisePhone(b.phone) : NO_PHONE;
+      if (phone === null && b.phone.trim()) fail(400, PHONE_HELP);
+      if (phone) await phoneFree(phone, id);
       await run('UPDATE users SET phone = ? WHERE id = ?', phone, id);
     }
     await run(`UPDATE users SET name = ?, email = ?, tagline = ?, bio = ?, city = ?, locality = ?, languages = ?, is_provider = ?, email_verified = ? WHERE id = ?`,

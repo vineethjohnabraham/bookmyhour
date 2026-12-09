@@ -106,6 +106,15 @@ async function mysqlImpl() {
       if (!has.has('users.phone')) {
         await pool.query("ALTER TABLE users ADD COLUMN phone VARCHAR(20) NOT NULL DEFAULT ''");
       }
+      // One account per mobile number: blanks become NULL so they don't clash, then a unique key.
+      const [[ph]] = await pool.query(
+        "SELECT IS_NULLABLE AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'phone'");
+      if (ph && ph.n === 'NO') await pool.query('ALTER TABLE users MODIFY phone VARCHAR(20) NULL DEFAULT NULL');
+      await pool.query("UPDATE users SET phone = NULL WHERE phone = ''");
+      const [[idx]] = await pool.query(
+        "SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'uq_users_phone'");
+      if (!Number(idx.n)) await addPhoneKey(() => pool.query('ALTER TABLE users ADD UNIQUE KEY uq_users_phone (phone)'),
+        async () => (await pool.query('SELECT phone, GROUP_CONCAT(id) AS ids FROM users WHERE phone IS NOT NULL GROUP BY phone HAVING COUNT(*) > 1'))[0]);
       if (!has.has('users.timezone')) {
         await pool.query("ALTER TABLE users ADD COLUMN timezone VARCHAR(64) NOT NULL DEFAULT ''");
       }
@@ -180,6 +189,8 @@ async function sqliteImpl() {
       if (!userCols.includes('is_demo')) db.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
       if (!userCols.includes('handle')) db.exec('ALTER TABLE users ADD COLUMN handle TEXT');
       if (!userCols.includes('phone')) db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+      await addPhoneKey(() => db.exec("CREATE UNIQUE INDEX IF NOT EXISTS uq_users_phone ON users(phone) WHERE phone <> ''"),
+        () => db.prepare("SELECT phone, GROUP_CONCAT(id) AS ids FROM users WHERE phone <> '' GROUP BY phone HAVING COUNT(*) > 1").all());
       if (!userCols.includes('timezone')) db.exec("ALTER TABLE users ADD COLUMN timezone TEXT NOT NULL DEFAULT ''");
       if (!userCols.includes('show_points')) db.exec('ALTER TABLE users ADD COLUMN show_points INTEGER NOT NULL DEFAULT 1');
       if (!userCols.includes('approval')) db.exec("ALTER TABLE users ADD COLUMN approval TEXT NOT NULL DEFAULT 'approved'");
@@ -339,6 +350,22 @@ const SQLITE_SCHEMA = `
 // ---------------------------------------------------------------- public API
 impl = dialect === 'mysql' ? await mysqlImpl() : await sqliteImpl();
 await impl.init();
+
+/**
+ * Add the one-account-per-mobile-number key. If old accounts already share a number the key can't be
+ * added yet: say which ones in the log (the sign-up and profile checks still stop new duplicates).
+ */
+async function addPhoneKey(create, duplicates) {
+  try { await create(); } catch (e) {
+    const dups = await duplicates();
+    if (!dups.length) throw e;
+    console.warn(`⚠️  Mobile numbers used by more than one account, so they can't be made unique yet. Fix these in the admin page: ${
+      dups.map((d) => `${d.phone} (accounts ${d.ids})`).join('; ')}`);
+  }
+}
+
+/** Stored value for "no mobile number": NULL in MySQL (so the unique key ignores it), '' in SQLite. */
+export const NO_PHONE = dialect === 'mysql' ? null : '';
 
 export const one = (sql, ...p) => impl.one(sql, ...p);
 export const all = (sql, ...p) => impl.all(sql, ...p);

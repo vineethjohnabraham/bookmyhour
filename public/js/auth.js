@@ -18,7 +18,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
         <div data-only="signup">
           <label class="field"><span>Your name</span><input name="name" autocomplete="name" placeholder="e.g. Priya Sharma"></label>
         </div>
-        <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" required></label>
+        <label class="field"><span id="id-label">Email</span><input name="email" type="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="you@example.com" required></label>
         <div data-only="signup">
           <label class="field"><span>Mobile number <small>(private, never shown on your page)</small></span><input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="e.g. 98765 43210"></label>
         </div>
@@ -67,6 +67,11 @@ export function openAuth(mode = 'login', { onDone } = {}) {
     m.el.querySelectorAll('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== mode; });
     $('button[type=submit]', form).textContent = mode === 'login' ? 'Log in' : 'Create my account';
     form.password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    // Log in with either; join with an email (the mobile number has its own box)
+    $('#id-label', form).textContent = mode === 'login' ? 'Email or mobile number' : 'Email';
+    form.email.type = mode === 'login' ? 'text' : 'email';
+    form.email.autocomplete = mode === 'login' ? 'username' : 'email';
+    form.email.placeholder = mode === 'login' ? 'you@example.com or 98765 43210' : 'you@example.com';
     errBox.hidden = true;
   };
   m.el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.tab)));
