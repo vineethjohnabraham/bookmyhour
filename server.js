@@ -1,4 +1,4 @@
-// bookmyhour.in — Node.js server (Express + Socket.IO + MySQL or SQLite)
+// BookMyHour.in — Node.js server (Express + Socket.IO + MySQL or SQLite)
 import "./env.js";
 
 import express from 'express';
@@ -188,7 +188,7 @@ async function sendVerifyEmail(user) {
   const url = `${APP_URL}/verify?token=${token}`;
   await sendMail({
     to: user.email,
-    subject: 'Confirm your email for bookmyhour.in',
+    subject: 'Confirm your email for BookMyHour.in',
     ...layout({
       heading: `Welcome, ${user.name.split(' ')[0]}`,
       intro: 'Please confirm your email address so members know you are real and you can recover your account.',
@@ -203,7 +203,7 @@ async function sendResetEmail(user) {
   const url = `${APP_URL}/reset?token=${token}`;
   await sendMail({
     to: user.email,
-    subject: 'Reset your bookmyhour.in password',
+    subject: 'Reset your BookMyHour.in password',
     ...layout({
       heading: 'Reset your password',
       intro: `Hi ${user.name.split(' ')[0]}, we received a request to reset your password. Click below to choose a new one.`,
@@ -309,7 +309,7 @@ function notifyNewMember(u) {
     ];
     await sendMail({
       to: alertEmails().join(', '),
-      subject: u.pending ? `Approve new member: ${u.name}` : `New member on bookmyhour: ${u.name}`,
+      subject: u.pending ? `Approve new member: ${u.name}` : `New member on BookMyHour: ${u.name}`,
       ...layout({
         heading: `${u.name} just joined`,
         intro: details.join('\n'),
@@ -337,7 +337,7 @@ function notifySocietyJoin(userId, societyId) {
         intro: [`Name: ${u.name}`, `Flat: ${u.flat || 'not given'}`, `Mobile: ${u.phone ? formatPhone(u.phone) : 'not given'}`, `Email: ${u.email}`, '',
           'Please check they live in your society, then approve or decline them on your society page.'].join('\n'),
         button: 'Review the request', url: `${APP_URL}/society/${s.slug}?tab=manage`,
-        outro: `You get this email because you're on the committee of ${s.name} on bookmyhour.in.`,
+        outro: `You get this email because you're on the committee of ${s.name} on BookMyHour.in.`,
       }),
     });
   })().catch(mailError);
@@ -982,7 +982,7 @@ const shapeBooking = (b, viewerId) => {
 
 const BOOKING_EMAIL = {
   pending: {
-    provider: (b) => [`New booking request: ${b.skill_title}`, `${b.client_name} would like to book you`, 'Please accept or decline it on bookmyhour. Until then it is pencilled into your calendar as a request.', 'Review the request'],
+    provider: (b) => [`New booking request: ${b.skill_title}`, `${b.client_name} would like to book you`, 'Please accept or decline it on BookMyHour. Until then it is pencilled into your calendar as a request.', 'Review the request'],
     client: (b) => [`Request sent: ${b.skill_title}`, `Your request to ${b.provider_name} is in`, "We've pencilled it into your calendar. You'll hear from us as soon as they accept.", 'See my bookings'],
   },
   confirmed: {
@@ -1234,11 +1234,11 @@ app.get('/cal/:file', async (req, res) => {
   const token = String(req.params.file).replace(/.ics$/, '');
   if (limited(`feed:${req.ip}`, 120, 15 * 60e3)) return res.status(429).end();
   const owner = await userByFeedToken(token);
-  if (!owner) return res.status(404).type('text/plain').send('Calendar not found. Get a new link from your bookmyhour profile.');
+  if (!owner) return res.status(404).type('text/plain').send('Calendar not found. Get a new link from your BookMyHour profile.');
   const me = await one('SELECT name FROM users WHERE id = ?', owner.user_id);
   res.set({ 'Cache-Control': 'private, max-age=300', 'X-Robots-Tag': 'noindex' })
     .type('text/calendar; charset=utf-8')
-    .send(buildIcs(await feedBookings(owner.user_id), owner.user_id, APP_URL, { name: `bookmyhour · ${me.name.split(' ')[0]}` }));
+    .send(buildIcs(await feedBookings(owner.user_id), owner.user_id, APP_URL, { name: `BookMyHour · ${me.name.split(' ')[0]}` }));
 });
 
 // ---------- messages ----------
@@ -1303,7 +1303,7 @@ if (DEV_MAIL) {
     const mails = readOutbox();
     const linkify = (t) => escHtml(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
     res.set('Cache-Control', 'no-store').send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-      <title>Dev mailbox · bookmyhour.in</title>
+      <title>Dev mailbox · BookMyHour.in</title>
       <style>body{font:16px/1.5 Arial,sans-serif;margin:0;background:#f4f4f2;color:#0b0b0b}header{background:#0b0b0b;color:#fff;padding:16px 24px;border-bottom:4px solid #ff5a00}
       h1{margin:0;font-size:22px;text-transform:uppercase}main{max-width:760px;margin:0 auto;padding:20px}.m{background:#fff;border:1px solid #ddd;margin-bottom:14px;padding:16px}
       .m b{font-size:18px}.meta{color:#666;font-size:14px;margin:4px 0 10px}pre{white-space:pre-wrap;font:15px/1.5 Arial,sans-serif;margin:0}a{color:#c94400;word-break:break-all}</style>
@@ -1366,7 +1366,7 @@ const VERIFY_TAGS = [
   <meta name="msvalidate.01" content="${escHtml(process.env.BING_SITE_VERIFICATION)}">`,
 ].filter(Boolean).join('');
 const OG_IMAGE = fs.existsSync(path.join(import.meta.dirname, 'public', 'img', 'og-image.png')); // add a 1200x630 image here for link previews
-const SITE_TITLE = 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
+const SITE_TITLE = 'BookMyHour.in · Book trainers, mentors, healers, readers and teachers';
 const SITE_DESC = 'Find personal trainers, mentors, yoga teachers, tarot readers, sound healers and more near you. View profiles, book an hour and chat directly.';
 const PAGE_ROUTES = [/^\/$/, /^\/admin$/, /^\/privacy$/, /^\/terms$/, /^\/explore$/, /^\/member\/\d+$/, /^\/messages(\/\d+)?$/, /^\/bookings$/, /^\/profile$/, /^\/reset$/, /^\/verify$/,
   /^\/[a-z0-9-]{3,40}(\/[a-z0-9-]+){1,3}$/, // local search pages: /yoga-classes/bengaluru, /practice/pottery/bengaluru/hennur
@@ -1407,8 +1407,8 @@ async function memberSeo(u) {
   crumbs.push({ name: u.name, href: pageUrl });
   const prices = skills.map((s) => s.price);
   const desc = skills.length
-    ? `${u.name}${where ? `, ${where}` : ''}: ${skills.map((s) => s.title).slice(0, 3).join(', ')}. From ${rupees(Math.min(...prices))} a session.${Number(stats.n) ? ` Rated ${stats.avg}/5 from ${stats.n} review${Number(stats.n) === 1 ? '' : 's'}.` : ''} Book on bookmyhour.in.`
-    : (u.tagline || `${u.name}${where ? ` from ${where}` : ''} on bookmyhour.in.`);
+    ? `${u.name}${where ? `, ${where}` : ''}: ${skills.map((s) => s.title).slice(0, 3).join(', ')}. From ${rupees(Math.min(...prices))} a session.${Number(stats.n) ? ` Rated ${stats.avg}/5 from ${stats.n} review${Number(stats.n) === 1 ? '' : 's'}.` : ''} Book on BookMyHour.in.`
+    : (u.tagline || `${u.name}${where ? ` from ${where}` : ''} on BookMyHour.in.`);
   const bodyHtml = `${crumbsHtml(crumbs)}
     ${u.tagline ? `<p class="lead">${escHtml(u.tagline)}</p>` : ''}
     <p>${[where && `📍 ${escHtml(where)}`, u.languages && `Speaks ${escHtml(u.languages)}`].filter(Boolean).join(' · ')}</p>
@@ -1434,7 +1434,7 @@ async function memberSeo(u) {
     }),
   };
   return {
-    title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · bookmyhour.in`,
+    title: `${u.name}${what ? ` · ${what}` : ''}${u.city ? ` in ${u.city}` : ''} · BookMyHour.in`,
     desc: desc.replace(/\s+/g, ' ').slice(0, 158),
     canonical: pageUrl,
     h1: u.name,
@@ -1471,16 +1471,16 @@ async function homeSeo() {
   const popular = pages.length ? `<h2>Popular searches</h2><ul class="seo-links">${pages.map((pg) => `<li><a href="${escHtml(pg.path)}">${escHtml(pg.label)}</a></li>`).join('')}</ul>` : '';
   return {
     title: SITE_TITLE, desc: SITE_DESC, canonical: '/',
-    h1: 'bookmyhour.in: book an hour with trainers, mentors, healers, readers and teachers',
+    h1: 'BookMyHour.in: book an hour with trainers, mentors, healers, readers and teachers',
     bodyHtml: ABOUT_HTML + popular, bodyClass: 'about-app',
     jsonLd: [
       {
-        '@context': 'https://schema.org', '@type': 'Organization', name: 'bookmyhour.in', url: `${APP_URL}/`,
+        '@context': 'https://schema.org', '@type': 'Organization', name: 'BookMyHour.in', url: `${APP_URL}/`,
         logo: `${APP_URL}/img/logo-mark.svg`, email: 'hello@bookmyhour.in', areaServed: 'IN',
         description: SITE_DESC,
       },
       {
-        '@context': 'https://schema.org', '@type': 'WebSite', name: 'bookmyhour.in', url: `${APP_URL}/`, inLanguage: 'en-IN',
+        '@context': 'https://schema.org', '@type': 'WebSite', name: 'BookMyHour.in', url: `${APP_URL}/`, inLanguage: 'en-IN',
         potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${APP_URL}/explore?q={search_term_string}` }, 'query-input': 'required name=search_term_string' },
       },
     ],
@@ -1497,8 +1497,8 @@ async function pageSeo(p, query) {
   }
   const cat = (await listCategories()).find((c) => c.id === query.category);
   if (p === '/') return homeSeo();
-  if (p === '/privacy') return { title: 'Privacy policy · bookmyhour.in', desc: 'How bookmyhour.in collects, uses and protects your information.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
-  if (p === '/terms') return { title: 'Terms of use · bookmyhour.in', desc: 'The terms for using bookmyhour.in to list, find and book sessions.', canonical: '/terms', h1: 'Terms of use', bodyHtml: TERMS_HTML };
+  if (p === '/privacy') return { title: 'Privacy policy · BookMyHour.in', desc: 'How BookMyHour.in collects, uses and protects your information.', canonical: '/privacy', h1: 'Privacy policy', bodyHtml: PRIVACY_HTML };
+  if (p === '/terms') return { title: 'Terms of use · BookMyHour.in', desc: 'The terms for using BookMyHour.in to list, find and book sessions.', canonical: '/terms', h1: 'Terms of use', bodyHtml: TERMS_HTML };
   if (p === '/explore') {
     const city = CITIES.includes(query.city) ? query.city : '';
     const what = cat ? cat.name : 'Trainers, mentors, healers, readers and teachers';
@@ -1507,8 +1507,8 @@ async function pageSeo(p, query) {
     // A practice (and city) filter is the same list as its search page, so point search engines there
     if (cat) return { ...(await landingSeo(await landingData({ category: cat.id, citySlug: null, localitySlug: null }))), canonical: landingPath({ category: cat.id, city: city || null }), bodyHtml: '' };
     return {
-      title: `${what}${where} · bookmyhour.in`,
-      desc: cat ? `${cat.blurb} Browse ${cat.name.toLowerCase()} practitioners${where} on bookmyhour.in, see prices and reviews, and book an hour.` : SITE_DESC,
+      title: `${what}${where} · BookMyHour.in`,
+      desc: cat ? `${cat.blurb} Browse ${cat.name.toLowerCase()} practitioners${where} on BookMyHour.in, see prices and reviews, and book an hour.` : SITE_DESC,
       canonical: `/explore${qs.size ? `?${qs}` : ''}`,
       h1: `${what}${where}`,
     };
@@ -1530,7 +1530,7 @@ async function pageSeo(p, query) {
     const s = await one("SELECT name, city, locality FROM societies WHERE slug = ? AND active = 1 AND status = 'live'", sm[1]);
     if (!s) return null;
     const where = [s.locality, s.city].filter(Boolean).join(', ');
-    return { title: `${s.name} on bookmyhour.in`, desc: `Residents of ${s.name}${where ? `, ${where}` : ''} book sessions with their neighbours on bookmyhour.in.`, canonical: p, h1: s.name };
+    return { title: `${s.name} on BookMyHour.in`, desc: `Residents of ${s.name}${where ? `, ${where}` : ''} book sessions with their neighbours on BookMyHour.in.`, canonical: p, h1: s.name };
   }
   // Any other multi-part address that isn't a page of the site is "not found"
   if (/^\/[a-z0-9-]+\/[a-z0-9-]+/.test(p) && !/^\/(messages|member)\//.test(p)) return null;
@@ -1542,7 +1542,7 @@ app.get(/^\/(?!api\/|auth\/|uploads\/|dev\/|socket\.io\/).*/, async (req, res, n
   if (p !== req.path && PAGE_ROUTES.some((re) => re.test(p))) return res.redirect(301, p + (req.url.slice(req.path.length) || ''));
   const known = PAGE_ROUTES.some((re) => re.test(p));
   const seo = known ? await pageSeo(p, req.query) : null;
-  const t = seo || { title: 'Page not found · bookmyhour.in', desc: SITE_DESC, canonical: p, noindex: true };
+  const t = seo || { title: 'Page not found · BookMyHour.in', desc: SITE_DESC, canonical: p, noindex: true };
   const url = APP_URL + t.canonical;
   const head = `<title>${escHtml(t.title)}</title>
   <meta name="description" content="${escHtml(t.desc)}">
@@ -1550,7 +1550,7 @@ app.get(/^\/(?!api\/|auth\/|uploads\/|dev\/|socket\.io\/).*/, async (req, res, n
   ${t.noindex ? '<meta name="robots" content="noindex">' : ''}
   <meta property="og:type" content="${t.ogType || 'website'}">
   <meta property="og:locale" content="en_IN">${VERIFY_TAGS}
-  <meta property="og:site_name" content="bookmyhour.in">
+  <meta property="og:site_name" content="BookMyHour.in">
   <meta property="og:title" content="${escHtml(t.title)}">
   <meta property="og:description" content="${escHtml(t.desc)}">
   <meta property="og:url" content="${escHtml(url)}">
@@ -1588,6 +1588,6 @@ io.on('connection', (socket) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`✨ bookmyhour.in is running at http://localhost:${PORT}`);
+  console.log(`✨ BookMyHour.in is running at http://localhost:${PORT}`);
   if (DEV_MAIL) console.log(`📧 No SMTP set up: emails go to the dev mailbox at http://localhost:${PORT}/dev/outbox`);
 });

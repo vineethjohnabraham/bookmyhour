@@ -10,7 +10,7 @@ import nodemailer from 'nodemailer';
 import { dataDir } from './db.js';
 
 const outboxDir = path.join(dataDir, 'outbox');
-const FROM = process.env.MAIL_FROM || 'bookmyhour.in <no-reply@bookmyhour.in>';
+const FROM = process.env.MAIL_FROM || 'BookMyHour.in <no-reply@bookmyhour.in>';
 
 export const smtpEnabled = Boolean(process.env.SMTP_HOST);
 /** The address in MAIL_FROM, used as the organizer of calendar invites. */
@@ -52,9 +52,9 @@ export function layout({ heading, intro, button, url, outro }) {
         <a href="${escHtml(url)}" style="display:inline-block;background:#0e0f12;color:#ffffff;text-decoration:none;font:700 15px Helvetica,Arial,sans-serif;padding:14px 28px;border-radius:999px">${escHtml(button)}</a>
         <p style="margin:22px 0 0;font-size:13px;color:#6a7085;line-height:1.5">Or paste this link into your browser:<br><a href="${escHtml(url)}" style="color:#1a4fd6;word-break:break-all">${escHtml(url)}</a></p>
         <p style="margin:20px 0 26px;font-size:14px;color:#6a7085;line-height:1.6">${escHtml(outro)}</p></td></tr>
-      <tr><td style="background:#f3f5f9;padding:16px 28px;font-size:12px;color:#697083">bookmyhour.in · Book trainers, mentors, healers, readers and teachers.</td></tr>
+      <tr><td style="background:#f3f5f9;padding:16px 28px;font-size:12px;color:#697083">BookMyHour.in · Book trainers, mentors, healers, readers and teachers.</td></tr>
     </table></td></tr></table></body></html>`;
-  const text = `${heading}\n\n${intro}\n\n${button}: ${url}\n\n${outro}\n\n-- bookmyhour.in`;
+  const text = `${heading}\n\n${intro}\n\n${button}: ${url}\n\n${outro}\n\n-- BookMyHour.in`;
   return { html, text };
 }
 

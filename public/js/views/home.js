@@ -20,7 +20,7 @@ export async function home(el) {
   <div class="hero">
     <div class="container">
       <h1>Book your hour. <em>Feel</em> the difference.</h1>
-      <p class="lead">bookmyhour helps you find trainers, mentors, yoga teachers, tarot readers and sound healers near you, book a time that suits you, and chat with them once your booking is accepted.</p>
+      <p class="lead">BookMyHour helps you find trainers, mentors, yoga teachers, tarot readers and sound healers near you, book a time that suits you, and chat with them once your booking is accepted.</p>
       <form class="search-bar" id="hero-search" role="search">
         <label>${icon('search', 19)}<span class="sr-only">What are you looking for?</span><input name="q" placeholder="Yoga, tarot, a name…"></label>
         <label>${icon('pin', 19)}<span class="sr-only">City</span><select name="city"><option value="">Any city</option>${cities.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>
@@ -33,7 +33,7 @@ export async function home(el) {
       ${art.star('a5')}${art.star('a6')}${art.calendar('a7')}${art.chat('a8')}
       <div class="phone"><div class="phone-screen">
         <div class="phone-notch"></div>
-        <div class="phone-top"><span class="logo-word">bookmy<b>hour</b></span>
+        <div class="phone-top"><span class="logo-word">BookMy<b>Hour</b></span>
           <span class="phone-icons"><span>${icon('search', 14)}</span><span>${icon('message', 14)}</span></span></div>
         <p class="phone-hi">Hi, ${esc(first)}!</p>
         <div class="phone-next"><small>Next session</small>
@@ -53,7 +53,7 @@ export async function home(el) {
       <span class="eyebrow">Features</span>
       <div class="sec-head">
         <h2>Your wellbeing, booked in one place</h2>
-        <p>From a first workout to a calming sound bath, bookmyhour makes finding and booking the right person simple, quick and friendly.</p>
+        <p>From a first workout to a calming sound bath, BookMyHour makes finding and booking the right person simple, quick and friendly.</p>
       </div>
       <div class="features">
         <div class="feature"><h3>Book in seconds</h3><p>See real open times and request a slot, online or in person.</p>
@@ -92,7 +92,7 @@ export async function home(el) {
 
       <section>
         <span class="eyebrow">Apartment societies</span>
-        <div class="sec-head"><h2>Societies on bookmyhour</h2><a class="sec-link" href="/explore?view=societies">See all ${icon('arrowRight', 17)}</a><p>Residents book yoga, fitness, tuition, music and more with their neighbours. Each society's committee confirms who lives there.</p></div>
+        <div class="sec-head"><h2>Societies on BookMyHour</h2><a class="sec-link" href="/explore?view=societies">See all ${icon('arrowRight', 17)}</a><p>Residents book yoga, fitness, tuition, music and more with their neighbours. Each society's committee confirms who lives there.</p></div>
         ${societies.length ? `<div class="soc-grid">${societies.slice(0, 6).map(societyCard).join('')}</div>` : ''}
         <p class="muted small">${societies.length ? "Don't see yours?" : "Live in an apartment society?"} <a href="/explore?view=societies">Add your society</a>. We check it, then you invite your neighbours.</p>
       </section>

@@ -100,13 +100,13 @@ export async function landingData(parsed) {
   const n = list.length;
   const priceText = prices.length ? `Sessions cost from ${fmt(Math.min(...prices))}${Math.max(...prices) > Math.min(...prices) ? ` to ${fmt(Math.max(...prices))}` : ''}.` : '';
   const intro = n
-    ? `Find and book ${n} ${n === 1 ? P.one : P.plural.toLowerCase()} in ${place} on bookmyhour.in. ${priceText} Compare profiles, prices and reviews, pick a free time and request a session${online ? ', online or in person' : ''}.`
-    : `There are no ${P.plural.toLowerCase()} listed in ${place} yet. If you offer ${P.search}, join bookmyhour.in for free and be the first.`;
+    ? `Find and book ${n} ${n === 1 ? P.one : P.plural.toLowerCase()} in ${place} on BookMyHour.in. ${priceText} Compare profiles, prices and reviews, pick a free time and request a session${online ? ', online or in person' : ''}.`
+    : `There are no ${P.plural.toLowerCase()} listed in ${place} yet. If you offer ${P.search}, join BookMyHour.in for free and be the first.`;
 
   const faq = n ? [
     prices.length && {
       q: `How much does a ${P.one} cost in ${place}?`,
-      a: `On bookmyhour.in, sessions with ${P.plural.toLowerCase()} in ${place} cost from ${fmt(Math.min(...prices))}${Math.max(...prices) > Math.min(...prices) ? ` to ${fmt(Math.max(...prices))}` : ''} per session, with an average of ${fmt(Math.round(prices.reduce((a, b) => a + b, 0) / prices.length / 50) * 50)}. Each practitioner sets their own price.`,
+      a: `On BookMyHour.in, sessions with ${P.plural.toLowerCase()} in ${place} cost from ${fmt(Math.min(...prices))}${Math.max(...prices) > Math.min(...prices) ? ` to ${fmt(Math.max(...prices))}` : ''} per session, with an average of ${fmt(Math.round(prices.reduce((a, b) => a + b, 0) / prices.length / 50) * 50)}. Each practitioner sets their own price.`,
     },
     {
       q: `Can I book ${P.search} online or at home?`,
@@ -115,14 +115,14 @@ export async function landingData(parsed) {
     // Areas within a city, or cities across India
     city && !locality && localities.length > 1 && {
       q: `Which areas of ${city} are covered?`,
-      a: `${P.plural} on bookmyhour.in are based in ${listWords(localities.slice(0, 12))}${localities.length > 12 ? ' and more' : ''}.`,
+      a: `${P.plural} on BookMyHour.in are based in ${listWords(localities.slice(0, 12))}${localities.length > 12 ? ' and more' : ''}.`,
     },
     !city && citiesHere.length > 1 && {
       q: `Which cities are covered?`,
-      a: `${P.plural} on bookmyhour.in are in ${listWords(citiesHere.slice(0, 12))}${citiesHere.length > 12 ? ' and more' : ''}, and many also offer online sessions.`,
+      a: `${P.plural} on BookMyHour.in are in ${listWords(citiesHere.slice(0, 12))}${citiesHere.length > 12 ? ' and more' : ''}, and many also offer online sessions.`,
     },
     {
-      q: `How do I book a ${P.one} on bookmyhour.in?`,
+      q: `How do I book a ${P.one} on BookMyHour.in?`,
       a: 'Open a profile, choose a session, pick a free day and time and send a request. The practitioner accepts or declines, you both get a calendar invite by email, and you can message each other once it is accepted. Creating an account is free.',
     },
     rated.length > 0 && {
@@ -157,8 +157,8 @@ export async function landingData(parsed) {
   return {
     path: landingPath({ category, city, locality }),
     category, catName, city, locality, place, count: n,
-    title: `${h1}${n ? ` · ${n} to book` : ''} | bookmyhour.in`,
-    desc: (n ? `${n} ${n === 1 ? P.one : P.plural.toLowerCase()} in ${place}. ${priceText} See profiles, reviews and free times, and book a session on bookmyhour.in.` : intro).slice(0, 158),
+    title: `${h1}${n ? ` · ${n} to book` : ''} | BookMyHour.in`,
+    desc: (n ? `${n} ${n === 1 ? P.one : P.plural.toLowerCase()} in ${place}. ${priceText} See profiles, reviews and free times, and book a session on BookMyHour.in.` : intro).slice(0, 158),
     h1, intro, faq, related, crumbs,
     members: members.map((u) => ({
       id: u.id, name: u.name, handle: u.handle, tagline: u.tagline, city: u.city, locality: u.locality, photo: u.photo,

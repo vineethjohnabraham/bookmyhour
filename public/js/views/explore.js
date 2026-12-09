@@ -88,9 +88,9 @@ export async function explore(el, { params, signal }) {
   if (active) active.parentElement.scrollLeft = active.offsetLeft - 40;
 }
 
-/** Explore › Societies: apartment societies on bookmyhour, and adding yours. */
+/** Explore › Societies: apartment societies on BookMyHour, and adding yours. */
 async function societiesView(el) {
-  setMeta({ title: 'Apartment societies', description: 'Apartment societies on bookmyhour.in: residents book yoga, fitness, tuition, music and more with their neighbours.' });
+  setMeta({ title: 'Apartment societies', description: 'Apartment societies on BookMyHour.in: residents book yoga, fitness, tuition, music and more with their neighbours.' });
   el.innerHTML = `
   ${pageBand('Our community', 'Apartment <em>societies</em>', 'Residents book yoga, fitness, tuition, music and more with their neighbours. Each society\'s committee confirms who lives there.')}
   <div class="container">

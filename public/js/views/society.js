@@ -21,7 +21,7 @@ export async function society(el, { match, params }) {
   const where = [s.locality, s.city].filter(Boolean).join(', ');
 
   el.innerHTML = `
-    ${pageBand('Society', esc(s.name), `${where ? `${icon('pin', 16)} ${esc(where)} · ` : ''}${s.members} resident${s.members === 1 ? '' : 's'} on bookmyhour`)}
+    ${pageBand('Society', esc(s.name), `${where ? `${icon('pin', 16)} ${esc(where)} · ` : ''}${s.members} resident${s.members === 1 ? '' : 's'} on BookMyHour`)}
     <div class="container">
       ${gallery(s, me)}
       ${s.about ? `<p class="soc-about">${esc(s.about)}</p>` : ''}
@@ -66,7 +66,7 @@ function gate(body, s, me) {
       <p class="muted">Residents book yoga, fitness, tuition, music and more with their neighbours. Each new resident is confirmed by the society's committee.</p>
       ${me.status === 'pending' ? '' : state.me
         ? `<button class="btn btn-primary" id="soc-join">${icon('home', 18)} I live here: ask to join</button>${me.inOther ? '<p class="muted small">You\'re in another society now. Joining this one moves you here (after the committee approves).</p>' : ''}`
-        : `<div class="success-actions" style="justify-content:flex-start"><button class="btn btn-primary" id="soc-signup">Join bookmyhour as a resident</button><button class="btn" id="soc-login">I have an account: log in</button></div>`}
+        : `<div class="success-actions" style="justify-content:flex-start"><button class="btn btn-primary" id="soc-signup">Join BookMyHour as a resident</button><button class="btn" id="soc-login">I have an account: log in</button></div>`}
     </div>`;
   $('#soc-signup', body)?.addEventListener('click', () => openAuth('signup', { society: s.id, onDone: () => navigate(`/society/${s.slug}`, { replace: true }) }));
   $('#soc-login', body)?.addEventListener('click', () => openAuth('login', { onDone: () => navigate(`/society/${s.slug}`, { replace: true }) }));
@@ -87,7 +87,7 @@ async function manage(body, s) {
     </div>`;
   body.innerHTML = `
     <h3 class="a-sub">Waiting for you (${pending.length})</h3>
-    ${pending.length ? `<p class="muted small">Check each person lives in ${esc(s.name)} (flat number, a quick call) before approving. ${'Approved residents then get a final check from the bookmyhour team if they are new to the site.'}</p>
+    ${pending.length ? `<p class="muted small">Check each person lives in ${esc(s.name)} (flat number, a quick call) before approving. ${'Approved residents then get a final check from the BookMyHour team if they are new to the site.'}</p>
       <div class="a-list">${pending.map((u) => person(u, () => `
         <button class="btn btn-sm btn-primary" data-act="approve">${icon('check', 16)} Approve</button>
         <button class="btn btn-sm btn-danger" data-act="reject">Decline</button>`)).join('')}</div>`
@@ -113,7 +113,7 @@ async function manage(body, s) {
         await api(`/societies/${s.id}/members/${id}/decision`, { method: 'POST', body: { decision: act } });
         toast(act === 'approve' ? `${u.name} approved` : 'Declined', act === 'approve' ? 'ok' : '');
       } else if (act === 'remove') {
-        if (!(await confirmModal(`Remove ${u.name} from ${s.name}?`, 'They stay on bookmyhour, but are no longer in the society. Society-only people become public.', { okText: 'Remove', danger: true }))) return;
+        if (!(await confirmModal(`Remove ${u.name} from ${s.name}?`, 'They stay on BookMyHour, but are no longer in the society. Society-only people become public.', { okText: 'Remove', danger: true }))) return;
         await api(`/societies/${s.id}/members/${id}/remove`, { method: 'POST' });
         toast('Removed');
       } else {

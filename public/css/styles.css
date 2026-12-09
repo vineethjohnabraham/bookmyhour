@@ -1,5 +1,5 @@
 /* ==========================================================
-   bookmyhour.in · bright & playful · royal blue frame, white panels,
+   BookMyHour.in · bright & playful · royal blue frame, white panels,
    black pill buttons, flat colourful illustrations
    Theme: html[data-theme="light" | "dark"]   Text size: html[data-size]
    ========================================================== */
@@ -684,7 +684,7 @@ section { margin-top: 5.5rem; }
 .legal a { color: var(--blue-text); word-break: break-word; }
 .legal-meta { color: var(--muted); font-size: .92rem; }
 
-/* "What is bookmyhour.in" on the home page */
+/* "What is BookMyHour.in" on the home page */
 .about-app { background: var(--bg-2); border-radius: var(--r); padding: clamp(1.3rem, 4vw, 2.6rem); line-height: 1.7; color: var(--ink-2); }
 .about-app h1 { font-size: clamp(1.6rem, 4vw, 2.4rem); margin-top: 0; }
 .about-app h2 { margin-top: 0; }

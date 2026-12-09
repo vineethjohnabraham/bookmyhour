@@ -40,10 +40,10 @@ export function visibilityChoice(current = 'public') {
     </div>`;
 }
 
-/** A member adds their apartment society; the bookmyhour team checks it before it goes live. */
+/** A member adds their apartment society; the BookMyHour team checks it before it goes live. */
 export function addSocietyModal({ onDone } = {}) {
   const m = openModal(`<h2>Add your society</h2>
-    <p class="muted">Tell us about your apartment society. The bookmyhour team checks it's real, then it goes live and you become its society admin: you choose the committee and approve neighbours as they join.</p>
+    <p class="muted">Tell us about your apartment society. The BookMyHour team checks it's real, then it goes live and you become its society admin: you choose the committee and approve neighbours as they join.</p>
     <form id="soc-add" novalidate><div class="form-error" hidden></div>
       <label class="field"><span>Society name</span><input name="name" maxlength="80" placeholder="e.g. Prestige Lakeside Habitat" required></label>
       <div class="a-two">

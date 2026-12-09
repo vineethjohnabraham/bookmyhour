@@ -1,4 +1,4 @@
-// Flat, playful illustrations drawn for bookmyhour (SVG, no external assets).
+// Flat, playful illustrations drawn for BookMyHour (SVG, no external assets).
 // Each returns an <svg> string; pass a class to size/position it.
 const svg = (body, cls = '', vb = '0 0 120 120') =>
   `<svg class="art ${cls}" viewBox="${vb}" aria-hidden="true" focusable="false">${body}</svg>`;

@@ -22,7 +22,7 @@ export async function profile(el, { match, params, signal }) {
   if (m.handle && location.pathname !== `/${m.handle}`) history.replaceState(null, '', `/${m.handle}${location.search}${location.hash}`);
   setMeta({
     title: `${m.name}${m.skills?.length ? ` · ${m.skills.map((s) => s.title).slice(0, 2).join(', ')}` : ''}`,
-    description: (m.tagline || m.bio || `${m.name} on bookmyhour.in`).slice(0, 160),
+    description: (m.tagline || m.bio || `${m.name} on BookMyHour.in`).slice(0, 160),
   });
   const isMe = state.me?.id === m.id;
   const isPro = m.skills.length > 0;

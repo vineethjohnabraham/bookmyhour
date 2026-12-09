@@ -28,12 +28,12 @@ export function openAuth(mode = 'login', { onDone, society = null } = {}) {
         <div data-only="signup">
           <div class="field"><span>Your area <small>(so people nearby can find you)</small></span>${placeInput()}</div>
           <div id="soc-signup" hidden>
-            <label class="field"><span>Your apartment society <small>(optional, if it's on bookmyhour)</small></span>
+            <label class="field"><span>Your apartment society <small>(optional, if it's on BookMyHour)</small></span>
               <select class="input" name="societyId"><option value="">I don't live in one of these</option></select></label>
             <div id="soc-more" hidden>
               <label class="field"><span>Flat or house number <small>(only your committee and the site admin see it)</small></span><input name="flat" maxlength="30" placeholder="e.g. B-1204"></label>
               ${visibilityChoice('public')}
-              <p class="muted small" style="margin:-.4rem 0 1rem">Your society's committee confirms you live there, then the bookmyhour team checks your account.</p>
+              <p class="muted small" style="margin:-.4rem 0 1rem">Your society's committee confirms you live there, then the BookMyHour team checks your account.</p>
             </div>
           </div>
           <p class="label">I'm here to</p>
@@ -72,7 +72,7 @@ export function openAuth(mode = 'login', { onDone, society = null } = {}) {
 
   const setMode = (next) => {
     mode = next;
-    $('#auth-title', m.el).textContent = mode === 'login' ? 'Welcome back' : 'Join bookmyhour.in';
+    $('#auth-title', m.el).textContent = mode === 'login' ? 'Welcome back' : 'Join BookMyHour.in';
     m.el.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === mode));
     m.el.querySelectorAll('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== mode; });
     $('button[type=submit]', form).textContent = mode === 'login' ? 'Log in' : 'Create my account';

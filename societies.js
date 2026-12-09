@@ -67,7 +67,7 @@ export function registerSocieties(app, h) {
     const s = await society(sid);
     const to = (await all("SELECT email FROM users WHERE society_id = ? AND society_status = 'approved' AND society_role IN ('committee', 'admin')", sid)).map((r) => r.email);
     if (!s || !to.length) return;
-    await sendMail({ to: to.join(', '), subject, ...layout({ heading, intro, button, url, outro: `You get this email because you're on the committee of ${s.name} on bookmyhour.in.` }) });
+    await sendMail({ to: to.join(', '), subject, ...layout({ heading, intro, button, url, outro: `You get this email because you're on the committee of ${s.name} on BookMyHour.in.` }) });
   }
 
   /** Someone asked to join a society: tell its committee. */
@@ -134,12 +134,12 @@ export function registerSocieties(app, h) {
     if (!flat) fail(400, 'Please enter your flat or house number');
     if (name.length < 3) fail(400, 'Please enter the full name of your society');
     const me = await one('SELECT society_id, society_role, society_status FROM users WHERE id = ?', req.uid);
-    if (me.society_role === 'admin' && me.society_status === 'approved') fail(400, 'You already run a society on bookmyhour');
+    if (me.society_role === 'admin' && me.society_status === 'approved') fail(400, 'You already run a society on BookMyHour');
     let slug = slugify(name);
     if (slug.length < 3) fail(400, 'Please enter the full name of your society');
     const same = await one('SELECT name, status, city FROM societies WHERE slug = ? OR (LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?))', slug, name, city);
-    if (same?.status === 'live') fail(409, `${same.name} is already on bookmyhour. Choose it from the list to join.`);
-    if (same?.status === 'pending') fail(409, `Someone has already asked to add ${same.name}. The bookmyhour team is checking it.`);
+    if (same?.status === 'live') fail(409, `${same.name} is already on BookMyHour. Choose it from the list to join.`);
+    if (same?.status === 'pending') fail(409, `Someone has already asked to add ${same.name}. The BookMyHour team is checking it.`);
     for (let i = 2; await one('SELECT 1 FROM societies WHERE slug = ?', slug); i++) slug = `${slugify(name).slice(0, 36)}-${i}`;
     // One request at a time: an earlier one of theirs that's still waiting is withdrawn
     await run("UPDATE societies SET status = 'rejected', active = 0 WHERE status = 'pending' AND requested_by = ?", req.uid);
@@ -206,10 +206,10 @@ export function registerSocieties(app, h) {
     if (req.body?.decision === 'approve') {
       await run("UPDATE users SET society_status = 'approved' WHERE id = ?", u.id);
       if (u.approval === 'pending') notifyCommitteeApproved(u, s, mgr.name); // now it's the site admin's turn
-      sendMail({ to: u.email, subject: `Welcome to ${s.name} on bookmyhour`, ...layout({
+      sendMail({ to: u.email, subject: `Welcome to ${s.name} on BookMyHour`, ...layout({
         heading: `${s.name} approved you`,
         intro: u.approval === 'pending'
-          ? `Your committee confirmed you live in ${s.name}. The bookmyhour team will finish checking your account shortly.`
+          ? `Your committee confirmed you live in ${s.name}. The BookMyHour team will finish checking your account shortly.`
           : `Your committee confirmed you live in ${s.name}. You can now see and book your neighbours on the society page.`,
         button: 'Open your society page', url: `${APP_URL}/society/${s.slug}` }) }).catch(mailError);
     } else if (req.body?.decision === 'reject') {
@@ -217,7 +217,7 @@ export function registerSocieties(app, h) {
       sendMail({ to: u.email, subject: `Your request to join ${s.name}`, ...layout({
         heading: `${s.name} couldn't confirm you`,
         intro: `The committee of ${s.name} couldn't confirm that you live there, so you haven't been added to the society. If this is a mistake, please speak to your committee and ask again from your profile.`,
-        button: 'Open bookmyhour.in', url: `${APP_URL}/profile` }) }).catch(mailError);
+        button: 'Open BookMyHour.in', url: `${APP_URL}/profile` }) }).catch(mailError);
     } else fail(400, 'Choose approve or reject');
     res.json({ ok: true });
   });
@@ -310,7 +310,7 @@ export function registerSocieties(app, h) {
     const e = String(email || '').trim().toLowerCase();
     if (!e) return;
     const u = await one('SELECT id FROM users WHERE email = ?', e);
-    if (!u) fail(404, `No member with the email ${e}. Ask them to join bookmyhour first.`);
+    if (!u) fail(404, `No member with the email ${e}. Ask them to join BookMyHour first.`);
     await run("UPDATE users SET society_id = ?, society_role = 'admin', society_status = 'approved' WHERE id = ?", sid, u.id);
   }
 
@@ -335,7 +335,7 @@ export function registerSocieties(app, h) {
     if (slug.length < 3) fail(400, 'Please give the society a longer name');
     for (let i = 2; await one('SELECT 1 FROM societies WHERE slug = ?', slug); i++) slug = `${slugify(b.slug || name).slice(0, 36)}-${i}`;
     if (b.adminEmail && !(await one('SELECT 1 FROM users WHERE email = ?', String(b.adminEmail).trim().toLowerCase()))) {
-      fail(404, `No member with the email ${String(b.adminEmail).trim()}. Ask them to join bookmyhour first, or leave it empty for now.`);
+      fail(404, `No member with the email ${String(b.adminEmail).trim()}. Ask them to join BookMyHour first, or leave it empty for now.`);
     }
     const r = await run('INSERT INTO societies (name, slug, city, locality, about) VALUES (?, ?, ?, ?, ?)',
       name, slug, text(b.city, 60, { label: 'City' }), text(b.locality, 80, { label: 'Area' }), text(b.about, 500, { label: 'About' }));
@@ -353,17 +353,17 @@ export function registerSocieties(app, h) {
     if (req.body?.decision === 'approve') {
       await run("UPDATE societies SET status = 'live', active = 1 WHERE id = ?", s.id);
       if (stillTheirs) await run("UPDATE users SET society_role = 'admin', society_status = 'approved' WHERE id = ?", asker.id);
-      if (asker) sendMail({ to: asker.email, subject: `${s.name} is now on bookmyhour`, ...layout({
+      if (asker) sendMail({ to: asker.email, subject: `${s.name} is now on BookMyHour`, ...layout({
         heading: `${s.name} is live`,
         intro: `Thanks for adding ${s.name}. You're its society admin: add committee members, and approve neighbours as they join. Share the society page with your residents.`,
         button: 'Open your society page', url: `${APP_URL}/society/${s.slug}?tab=manage` }) }).catch(mailError);
     } else if (req.body?.decision === 'reject') {
       await run("UPDATE societies SET status = 'rejected', active = 0 WHERE id = ?", s.id);
       if (stillTheirs) await run("UPDATE users SET society_id = NULL, society_role = '', society_status = '', flat = '', visibility = 'public' WHERE id = ?", asker.id);
-      if (asker) sendMail({ to: asker.email, subject: `About ${s.name} on bookmyhour`, ...layout({
+      if (asker) sendMail({ to: asker.email, subject: `About ${s.name} on BookMyHour`, ...layout({
         heading: `We couldn't add ${s.name}`,
         intro: `We couldn't confirm ${s.name} as an apartment society, so it hasn't been added. If you think this is a mistake, reply to this email with a few details (address, number of homes, the association's contact) and we'll take another look.`,
-        button: 'Open bookmyhour.in', url: `${APP_URL}/profile` }) }).catch(mailError);
+        button: 'Open BookMyHour.in', url: `${APP_URL}/profile` }) }).catch(mailError);
     } else fail(400, 'Choose approve or reject');
     res.json({ ok: true });
   });

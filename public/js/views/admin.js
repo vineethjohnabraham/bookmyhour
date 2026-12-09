@@ -17,7 +17,7 @@ export async function adminPage(el, { params }) {
   const tab = ['overview', 'approvals', 'people', 'bookings', 'societies', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
   const { users: waiting } = await api('/admin/approvals');
   el.innerHTML = `
-    ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
+    ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on BookMyHour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
         ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['societies', 'Societies'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
@@ -452,7 +452,7 @@ async function societies(body) {
         <label class="field"><span>City</span><input name="city" maxlength="60" value="${esc(s.city || '')}" placeholder="e.g. Bengaluru"></label>
       </div>
       <label class="field"><span>About <small>(optional, shown on the society page)</small></span><textarea name="about" maxlength="500" style="min-height:70px">${esc(s.about || '')}</textarea></label>
-      <label class="field"><span>${s.id ? 'Add a society admin' : 'Society admin'} <small>(their bookmyhour email; they then choose the committee)</small></span><input name="adminEmail" type="email" placeholder="secretary@example.com"></label>
+      <label class="field"><span>${s.id ? 'Add a society admin' : 'Society admin'} <small>(their BookMyHour email; they then choose the committee)</small></span><input name="adminEmail" type="email" placeholder="secretary@example.com"></label>
       ${s.id ? `<label class="check" style="margin-bottom:1rem"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> Live (shown on the home page, residents can join)</label>` : ''}
       <button class="btn btn-primary btn-block" type="submit">${s.id ? 'Save' : 'Create society'}</button>
     </form>`;

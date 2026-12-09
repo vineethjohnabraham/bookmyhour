@@ -6,7 +6,7 @@ import { esc, icon, avatar, money, setMeta } from '../ui.js';
 
 export async function landing(el) {
   const d = await api(`/landing?path=${encodeURIComponent(location.pathname)}`);
-  setMeta({ title: d.title.replace(/ \| bookmyhour\.in$/, ''), description: d.desc });
+  setMeta({ title: d.title.replace(/ \| BookMyHour\.in$/, ''), description: d.desc });
   const cat = d.category ? state.meta.categories.find((c) => c.id === d.category) : null;
 
   el.innerHTML = `

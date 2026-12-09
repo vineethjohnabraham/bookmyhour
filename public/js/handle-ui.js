@@ -82,7 +82,7 @@ export function wireHandle(root, { name = 'handle', current: initial = '', nameI
 /** Share someone's page: the phone's share sheet where available, otherwise copy / WhatsApp. */
 export async function sharePage(m, { mine = false } = {}) {
   const url = pageUrl(m);
-  const text = mine ? `Book a session with me on bookmyhour.in` : `Book a session with ${m.name} on bookmyhour.in`;
+  const text = mine ? `Book a session with me on BookMyHour.in` : `Book a session with ${m.name} on BookMyHour.in`;
   if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
     try { await navigator.share({ title: m.name, text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
   }

@@ -1,4 +1,4 @@
--- bookmyhour.in : MySQL / MariaDB tables
+-- BookMyHour.in : MySQL / MariaDB tables
 -- The app runs this automatically on start when DB_HOST is set, so importing it
 -- by hand (phpMyAdmin > Import) is optional. Safe to run more than once.
 

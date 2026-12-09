@@ -60,7 +60,7 @@ function vevent(b, viewerId, appUrl, { organizerEmail } = {}) {
     `TRANSP:${status === 'CANCELLED' ? 'TRANSPARENT' : 'OPAQUE'}`,
   ];
   if (organizerEmail) {
-    lines.push(`ORGANIZER;CN=bookmyhour.in:mailto:${organizerEmail}`);
+    lines.push(`ORGANIZER;CN=BookMyHour.in:mailto:${organizerEmail}`);
     for (const [name, email] of [[b.provider_name, b.provider_email], [b.client_name, b.client_email]]) {
       lines.push(`ATTENDEE;CN=${icsText(name)};ROLE=REQ-PARTICIPANT;PARTSTAT=${status === 'CONFIRMED' ? 'ACCEPTED' : 'NEEDS-ACTION'}:mailto:${email}`);
     }
@@ -105,7 +105,7 @@ export function calLinks(b, viewerId, appUrl) {
     action: 'TEMPLATE',
     text: `${b.skill_title} with ${other}`,
     dates: `${icsDate(start)}/${icsDate(end)}`,
-    details: `Booked on bookmyhour.in\n${appUrl}/bookings`,
+    details: `Booked on BookMyHour.in\n${appUrl}/bookings`,
     location: b.mode === 'online' ? 'Online' : [b.provider_locality, b.provider_city].filter(Boolean).join(', '),
   });
   return { start: start.toISOString(), end: end.toISOString(), google: `https://calendar.google.com/calendar/render?${p}` };

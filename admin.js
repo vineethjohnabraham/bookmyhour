@@ -241,7 +241,7 @@ export function registerAdmin(app, h) {
     try {
       await sendMail({
         to: s.adminEmails.join(', '),
-        subject: 'Test email from bookmyhour.in',
+        subject: 'Test email from BookMyHour.in',
         ...layout({
           heading: 'Your admin emails work',
           intro: `This test was sent from the admin page. New-member approval emails go to this same address (${s.adminEmails.join(', ')}).`,
@@ -272,11 +272,11 @@ export function registerAdmin(app, h) {
       io.to(`u${id}`).emit('approved');
       sendMail({
         to: u.email,
-        subject: "You're in! Your bookmyhour.in account is approved",
+        subject: "You're in! Your BookMyHour.in account is approved",
         ...layout({
           heading: `You're approved, ${u.name.split(' ')[0]}`,
-          intro: 'Your bookmyhour.in account is now active. People can find your page, and you can book sessions with anyone on the site.',
-          button: 'Open bookmyhour.in', url: `${APP_URL}/profile`,
+          intro: 'Your BookMyHour.in account is now active. People can find your page, and you can book sessions with anyone on the site.',
+          button: 'Open BookMyHour.in', url: `${APP_URL}/profile`,
           outro: 'Thanks for joining. If you offer sessions, add your prices and weekly hours so people can book you.',
         }),
       }).catch(mailError);
@@ -305,14 +305,14 @@ export function registerAdmin(app, h) {
   // the change happens when a button is pressed, so email link scanners can't approve anyone.
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const page = (title, inner) => `<!doctype html><html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>${esc(title)} · bookmyhour.in</title>
+<meta name="robots" content="noindex"><title>${esc(title)} · BookMyHour.in</title>
 <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1f5eff;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#0e0f12;padding:20px}
 .card{background:#fff;border-radius:28px;padding:30px 28px;max-width:460px;width:100%}.logo{font-weight:800;font-size:20px;letter-spacing:-.04em;margin-bottom:18px}.logo b{color:#1a4fd6}
 h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-height:1.55;margin:0 0 14px}dl{margin:0 0 20px;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px}dt{color:#6a7085}dd{margin:0;font-weight:600;word-break:break-word}
 .row{display:flex;gap:10px;flex-wrap:wrap}button,a.btn{font:inherit;font-weight:700;font-size:16px;border:0;border-radius:999px;padding:13px 24px;cursor:pointer;text-decoration:none;display:inline-block}
 .ok{background:#0e0f12;color:#fff}.no{background:#ffe2ea;color:#c42a55}.ghost{background:#eef2ff;color:#1a4fd6}.tag{display:inline-block;font-size:13px;font-weight:700;padding:4px 10px;border-radius:999px;background:#fff2c9;color:#8a5c00;margin-bottom:12px}
 .tag.approved{background:#e6f7d9;color:#2f7d12}.tag.rejected{background:#ffe2ea;color:#c42a55}</style></head>
-<body><main class="card"><div class="logo">bookmy<b>hour</b>.in</div>${inner}</main></body></html>`;
+<body><main class="card"><div class="logo">BookMy<b>Hour</b>.in</div>${inner}</main></body></html>`;
   const adminLink = '<a class="btn ghost" href="/admin?tab=approvals">Open the Approvals tab</a>';
   const expired = () => page('Link expired', `<h1>This link has expired or was already used</h1>
     <p>Approval links work for 14 days, and only until the person is approved or rejected.</p><p>You can see everyone waiting on the admin page.</p>${adminLink}`);

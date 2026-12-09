@@ -463,7 +463,7 @@ async function drawSociety(box) {
         <div class="filter-row"><select class="input" id="soc-pick" aria-label="Society"><option value="">Choose your society…</option>${societies.map((s) => `<option value="${s.id}">${esc(s.name)}${s.locality || s.city ? ` (${esc([s.locality, s.city].filter(Boolean).join(', '))})` : ''}</option>`).join('')}</select>
         <button class="btn btn-primary" type="button" id="soc-go">Ask to join</button></div>
         <p class="muted small">Your society isn't listed? <button type="button" class="link-btn" id="soc-add">Add your society</button> and we'll check it.</p>`
-      : `<p class="muted">Live in an apartment society? Add it to bookmyhour. Once we've checked it, you run it: choose the committee and approve neighbours as they join.</p>
+      : `<p class="muted">Live in an apartment society? Add it to BookMyHour. Once we've checked it, you run it: choose the committee and approve neighbours as they join.</p>
         <button class="btn btn-primary" type="button" id="soc-add">${icon('plus', 16)} Add my society</button>`);
     $('#soc-go', box)?.addEventListener('click', () => {
       const s = societies.find((x) => x.id === Number($('#soc-pick', box).value));
@@ -473,7 +473,7 @@ async function drawSociety(box) {
     $('#soc-add', box)?.addEventListener('click', () => addSocietyModal({ onDone: () => drawSociety(box) }));
     return;
   }
-  // They asked to add a new society: it's with the bookmyhour team
+  // They asked to add a new society: it's with the BookMyHour team
   if (soc.listing === 'pending') {
     box.innerHTML = head + `
       <p>${icon('clock', 16)} We're checking <b>${esc(soc.name)}</b>. Once it's approved it goes live and you become its society admin. We'll email you.</p>
@@ -504,7 +504,7 @@ async function drawSociety(box) {
     } catch (err) { toast(err.message, 'bad'); }
   });
   $('#soc-leave', box)?.addEventListener('click', async () => {
-    if (!(await confirmModal(`Leave ${soc.name}?`, 'You stay on bookmyhour and everyone can see you again. You can ask to join again later.', { okText: 'Leave', danger: true }))) return;
+    if (!(await confirmModal(`Leave ${soc.name}?`, 'You stay on BookMyHour and everyone can see you again. You can ask to join again later.', { okText: 'Leave', danger: true }))) return;
     try { const { user } = await api('/me/society/leave', { method: 'POST' }); setMe(user, state.counts); toast('You left the society'); drawSociety(box); }
     catch (err) { toast(err.message, 'bad'); }
   });

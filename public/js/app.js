@@ -25,10 +25,10 @@ const routes = [
   [/^\/profile$/, editProfile, 'My profile'],
   [/^\/reset$/, resetPassword, 'Reset password'],
   [/^\/verify$/, verifyEmail, 'Confirm email'],
-  [/^\/privacy$/, privacy, 'Privacy policy', 'How bookmyhour.in collects, uses and protects your information.'],
+  [/^\/privacy$/, privacy, 'Privacy policy', 'How BookMyHour.in collects, uses and protects your information.'],
   [/^\/admin$/, adminPage, 'Admin'],
   [/^\/society\/([a-z0-9-]+)$/, society, 'Society'],
-  [/^\/terms$/, terms, 'Terms of use', 'The terms for using bookmyhour.in to list, find and book sessions.'],
+  [/^\/terms$/, terms, 'Terms of use', 'The terms for using BookMyHour.in to list, find and book sessions.'],
   // Local search pages: /yoga-classes, /yoga-classes/bengaluru(/hennur), /city/bengaluru, /practice/pottery-classes/…
   [/^\/(?:practice\/[a-z0-9-]+|personal-trainers|mentors|yoga-classes|tarot-readers|sound-healing|meditation-classes|reiki-healers|dance-classes|classes|city)(?:\/[a-z0-9-]+){0,2}$/, landing, 'Find a practitioner'],
   // Must stay last: someone's page link, e.g. /priya-yoga (the site's own pages above win)
@@ -96,7 +96,7 @@ async function route() {
     return;
   }
   const [m, view, title, description] = match;
-  setMeta({ title, description: description || 'Book trainers, mentors, healers, readers and teachers on bookmyhour.in.' });
+  setMeta({ title, description: description || 'Book trainers, mentors, healers, readers and teachers on BookMyHour.in.' });
   try {
     await view(el, { match: m, params, signal: ctrl.signal });
   } catch (err) {
@@ -250,7 +250,7 @@ document.addEventListener('click', (e) => {
   try {
     await Promise.all([loadMeta(), loadMe()]);
   } catch {
-    $('#app').innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem"><h3>Can't reach bookmyhour.in right now</h3><p>Please check your connection and refresh.</p></div></div>`;
+    $('#app').innerHTML = `<div class="container"><div class="empty" style="margin-top:3rem"><h3>Can't reach BookMyHour.in right now</h3><p>Please check your connection and refresh.</p></div></div>`;
     return;
   }
   route();

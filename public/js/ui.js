@@ -234,7 +234,7 @@ export function navigate(to, { replace = false } = {}) {
 
 /** Updates the page title, description and canonical link for search engines and sharing. */
 export function setMeta({ title, description } = {}) {
-  const full = title ? `${title} · bookmyhour.in` : 'bookmyhour.in · Book trainers, mentors, healers, readers and teachers';
+  const full = title ? `${title} · BookMyHour.in` : 'BookMyHour.in · Book trainers, mentors, healers, readers and teachers';
   document.title = full;
   const set = (sel, attr, val) => { const el = document.querySelector(sel); if (el && val != null) el.setAttribute(attr, val); };
   if (description) {
