@@ -23,6 +23,7 @@ import { normalisePhone, formatPhone, PHONE_HELP } from './phone.js';
 import { cleanTz, localWhen } from './tz.js';
 import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
+import { ensureAreas, findAreas, rememberAreas, listCities, addArea, STATES } from './areas.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect, mailLog, readMailLog } from './mailer.js';
@@ -235,6 +236,7 @@ async function saveAlertEmails(list) {
 }
 const alertEmails = () => (ADMIN_EMAILS.length ? ADMIN_EMAILS : savedAlertEmails);
 await loadAlertEmails().catch((e) => console.error('Could not read site settings:', e.message));
+await ensureAreas().catch((e) => console.error('Could not set up the area list:', e.message));
 const STARTED_AT = new Date();
 // Names (never values) of the settings this app can see, to spot a typo or a missing restart.
 const settingNames = () => Object.keys(process.env)
@@ -540,14 +542,43 @@ function readPlace(b) {
   return place;
 }
 
+let mapBusy = false; // one background map lookup at a time
+// Our own area list first (instant). Only when it has little to offer, also ask the map search,
+// briefly; if that's slow or down, people still get our list and can add a missing area.
 app.get('/api/places', async (req, res) => {
   if (limited(`places:${req.ip}`, 90, 60e3)) fail(429, 'Too many searches. Please wait a moment.');
-  try {
-    res.set('Cache-Control', 'private, max-age=3600').json({ places: await searchPlaces(req.query.q) });
-  } catch (e) {
-    console.error('Place search failed:', e.message);
-    fail(503, 'Location search is not available right now. Please try again in a minute.');
+  const q = String(req.query.q || '');
+  let places = await findAreas(q);
+  const fromMap = () => searchPlaces(q).then((found) => {
+    const seen = new Set(places.map((p) => `${p.city}|${p.locality}`.toLowerCase()));
+    return rememberAreas(found.filter((p) => !seen.has(`${p.city}|${p.locality}`.toLowerCase()))); // drops ones an admin hid
+  });
+  if (!places.length && q.trim().length >= 3) {
+    // Nothing in our list: wait briefly for the map search
+    try {
+      places = (await Promise.race([fromMap(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 3500))])).slice(0, 8);
+    } catch (e) {
+      if (e.message !== 'slow') console.error('Map search failed:', e.message);
+    }
+  } else if (places.length < 3 && q.trim().length >= 4 && !mapBusy) {
+    // A few matches: answer now, and quietly look on the map so the next search has more
+    mapBusy = true;
+    fromMap().catch(() => {}).finally(() => { mapBusy = false; });
   }
+  res.set('Cache-Control', 'private, max-age=300').json({ places });
+});
+
+// "Which city is it in?" when adding a missing area
+app.get('/api/areas/cities', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=300').json({ cities: await listCities(), states: STATES });
+});
+
+// Add an area that isn't listed (anyone joining or editing their profile). It's offered to everyone after.
+app.post('/api/areas', async (req, res) => {
+  if (limited(`areas:${req.ip}`, 15, 60 * 60e3)) fail(429, 'You have added a lot of areas. Please try again later.');
+  try {
+    res.json({ place: await addArea(req.body || {}, req.session.userId || null) });
+  } catch (e) { fail(e.status || 400, e.message); }
 });
 
 // ---------- local search pages ----------

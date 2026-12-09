@@ -8,6 +8,7 @@ import { demoPractitioners } from './demo-data.js';
 import { normaliseHandle, handleProblem } from './handles.js';
 import { listCategories, clearCategoryCache, tidyName, NAME_RULES } from './categories.js';
 import { todayStr } from './time.js';
+import { tidyArea } from './areas.js';
 
 export function registerAdmin(app, h) {
   const { fail, text, int, idParam, getMe, sendResetEmail, endSessions, isAdminEmail, SUPERADMIN_EMAIL, mailError, io } = h;
@@ -400,6 +401,42 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-hei
     if (n) fail(400, `${n} session${n === 1 ? '' : 's'} still use this practice. Rename it instead, or ask them to change their sessions first.`);
     await run('DELETE FROM categories WHERE id = ?', c.id);
     clearCategoryCache();
+    res.json({ ok: true });
+  });
+
+  // ---------- areas ----------
+  // Areas members added (or the map search found), newest first; ?q= searches the whole list.
+  app.get('/api/admin/areas', admin, async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 60);
+    const rows = q
+      ? await all(`SELECT a.id, a.city, a.locality, a.state, a.source, a.hidden, a.created_at, u.name AS added_by_name
+          FROM areas a LEFT JOIN users u ON u.id = a.added_by WHERE a.locality LIKE ? OR a.city LIKE ? ORDER BY a.city, a.locality LIMIT 200`, `%${q}%`, `%${q}%`)
+      : await all(`SELECT a.id, a.city, a.locality, a.state, a.source, a.hidden, a.created_at, u.name AS added_by_name
+          FROM areas a LEFT JOIN users u ON u.id = a.added_by WHERE a.source <> 'seed' ORDER BY a.id DESC LIMIT 200`);
+    const used = new Map((await all("SELECT city, locality, COUNT(*) AS n FROM users WHERE city <> '' GROUP BY city, locality"))
+      .map((r) => [`${r.city}|${r.locality}`.toLowerCase(), Number(r.n)]));
+    const total = Number((await one('SELECT COUNT(*) AS n FROM areas WHERE hidden = 0')).n);
+    res.json({ total, areas: rows.map((r) => ({ ...r, hidden: !!Number(r.hidden), members: used.get(`${r.city}|${r.locality}`.toLowerCase()) || 0 })) });
+  });
+
+  // Fix an area's spelling; members who picked it move with it.
+  app.put('/api/admin/areas/:id', admin, async (req, res) => {
+    const a = await one('SELECT id, city, locality FROM areas WHERE id = ?', idParam(req.params.id));
+    if (!a) fail(404, 'Area not found');
+    if (!a.locality) fail(400, 'Cities cannot be renamed here. Hide it instead and add the right spelling.');
+    const name = tidyArea(req.body?.locality, 60);
+    if (!name) fail(400, 'Please type the area name');
+    if (await one('SELECT 1 FROM areas WHERE city = ? AND locality = ? AND id <> ?', a.city, name, a.id)) fail(409, `${name}, ${a.city} is already in the list`);
+    await run('UPDATE areas SET locality = ? WHERE id = ?', name, a.id);
+    await run('UPDATE users SET locality = ? WHERE city = ? AND locality = ?', name, a.city, a.locality);
+    res.json({ ok: true });
+  });
+
+  // Hide or bring back an area (hidden ones aren't offered; members who already picked it keep it).
+  app.post('/api/admin/areas/:id/hidden', admin, async (req, res) => {
+    const a = await one('SELECT id FROM areas WHERE id = ?', idParam(req.params.id));
+    if (!a) fail(404, 'Area not found');
+    await run('UPDATE areas SET hidden = ? WHERE id = ?', req.body?.hidden ? 1 : 0, a.id);
     res.json({ ok: true });
   });
 

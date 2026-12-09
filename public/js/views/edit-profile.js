@@ -290,7 +290,7 @@ export async function editProfile(el) {
     const btn = $('button[type=submit]', form);
     const fd = new FormData(form);
     const loc = placeState();
-    if (loc.pending) return toast('Please choose your area from the suggestions list', 'bad');
+    if (loc.pending) return toast('Please choose your area from the list, or add it there as a new area', 'bad');
     busy(btn, true, 'Saving');
     try {
       const { user } = await api('/me', {

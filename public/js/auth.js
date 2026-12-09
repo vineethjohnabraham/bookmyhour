@@ -132,7 +132,7 @@ export function openAuth(mode = 'login', { onDone } = {}) {
       if (!digits) { errBox.textContent = 'Please enter your mobile number'; errBox.hidden = false; return; }
       if (digits.length < 8 || digits.length > 15) { errBox.textContent = 'Please enter a valid mobile number, e.g. 98765 43210'; errBox.hidden = false; return; }
       const loc = placeState();
-      if (loc.pending) { errBox.textContent = 'Please choose your area from the suggestions list, or leave it empty.'; errBox.hidden = false; return; }
+      if (loc.pending) { errBox.textContent = 'Please choose your area from the list (or add it there as a new area), or leave it empty.'; errBox.hidden = false; return; }
       if (loc.place) f.place = loc.place;
       delete f.practice;
       if (f.goal === 'offer') {

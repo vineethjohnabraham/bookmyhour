@@ -14,20 +14,20 @@ export async function adminPage(el, { params }) {
       <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
     return;
   }
-  const tab = ['overview', 'approvals', 'people', 'bookings', 'practices', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tab = ['overview', 'approvals', 'people', 'bookings', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
   const { users: waiting } = await api('/admin/approvals');
   el.innerHTML = `
     ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on bookmyhour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
-        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['samples', 'Sample practitioners']]
+        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
           .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}${k === 'approvals' && waiting.length ? `<span class="count" aria-label="${waiting.length} waiting">${waiting.length}</span>` : ''}</button>`).join('')}
       </div>
       <div id="admin-body" class="admin-body"></div>
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
   const body = $('#admin-body', el);
-  await ({ overview, approvals, people, bookings, practices, samples })[tab](body);
+  await ({ overview, approvals, people, bookings, practices, areas, samples })[tab](body);
 }
 
 // ---------------------------------------------------------------- overview
@@ -436,6 +436,47 @@ async function practices(body) {
       });
     } else if (await confirmModal(`Remove ${c.name}?`, 'It will no longer be offered when people add sessions.', { okText: 'Remove', danger: true })) {
       try { await api(`/admin/categories/${encodeURIComponent(id)}`, { method: 'DELETE' }); toast('Removed'); practices(body); } catch (err) { toast(err.message, 'bad'); }
+    }
+  }));
+}
+
+// ---------------------------------------------------------------- areas
+async function areas(body, q = '') {
+  const { areas: list, total } = await api(`/admin/areas${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  const SRC = { member: 'Added by a member', map: 'From map search', seed: 'Starting list' };
+  body.innerHTML = `
+    <p class="muted">People pick their area from the site's own list of ${total.toLocaleString('en-IN')} areas. Anything missing, they add themselves, and it's offered to everyone after. Fix spellings here, or hide junk. Members who already picked an area keep it.</p>
+    <form id="a-area-q" class="a-search" role="search"><input class="input" name="q" value="${esc(q)}" placeholder="Search all areas, e.g. Hebbal"><button class="btn" type="submit">${icon('search', 16)} Search</button></form>
+    <h3 class="a-sub">${q ? `Areas matching “${esc(q)}”` : 'Recently added by members or found by map search'}</h3>
+    ${list.length ? `<div class="a-list">${list.map((a) => `
+      <div class="a-row ${a.hidden ? 'is-hidden' : ''}" data-id="${a.id}">
+        <span class="session-ic">${icon('pin', 20)}</span>
+        <div class="a-main">
+          <div><b>${esc(a.locality || a.city)}</b>${a.locality ? `, ${esc(a.city)}` : ' <span class="a-tag">City</span>'}${a.hidden ? ' <span class="a-tag">Hidden</span>' : ''}</div>
+          <small>${esc(a.state || 'State unknown')} · ${SRC[a.source] || esc(a.source)}${a.added_by_name ? ` (${esc(a.added_by_name)})` : ''} · ${a.members} member${a.members === 1 ? '' : 's'}</small>
+        </div>
+        <div class="a-actions">
+          ${a.locality ? `<button class="btn btn-sm" data-act="rename">${icon('edit', 16)} Fix spelling</button>` : ''}
+          <button class="btn btn-sm ${a.hidden ? '' : 'btn-danger'}" data-act="hide">${a.hidden ? 'Bring back' : 'Hide'}</button>
+        </div>
+      </div>`).join('')}</div>` : '<p class="muted">Nothing here yet.</p>'}`;
+  $('#a-area-q', body).addEventListener('submit', (e) => { e.preventDefault(); areas(body, e.target.q.value.trim()); });
+  body.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    const id = Number(b.closest('.a-row').dataset.id);
+    const a = list.find((x) => x.id === id);
+    if (b.dataset.act === 'rename') {
+      const m = openModal(`<h2>Fix spelling</h2><p class="muted">${esc(a.locality)}, ${esc(a.city)}. Members who picked it move to the new spelling.</p>
+        <form id="a-ar" novalidate><div class="form-error" hidden></div>
+        <label class="field"><span>Area name</span><input name="locality" value="${esc(a.locality)}" maxlength="60" required></label>
+        <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+      $('#a-ar', m.el).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await api(`/admin/areas/${id}`, { method: 'PUT', body: { locality: e.target.locality.value } }); m.close(); toast('Saved', 'ok'); areas(body, q); }
+        catch (err) { const box = $('.form-error', e.target); box.textContent = err.message; box.hidden = false; }
+      });
+    } else {
+      try { await api(`/admin/areas/${id}/hidden`, { method: 'POST', body: { hidden: !a.hidden } }); toast(a.hidden ? 'Brought back' : 'Hidden'); areas(body, q); }
+      catch (err) { toast(err.message, 'bad'); }
     }
   }));
 }

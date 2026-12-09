@@ -770,11 +770,11 @@ input::-ms-reveal, input::-ms-clear { display: none; } /* Edge's own eye, so the
 .place-box .place-ic { position: absolute; left: .9rem; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; display: flex; }
 .place-box input { padding-left: 2.6rem !important; }
 .place-list { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; margin: 0; padding: .35rem; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); max-height: 320px; overflow-y: auto; }
-.place-list li[data-i] { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border-radius: 12px; cursor: pointer; min-height: 48px; }
-.place-list li[data-i] .ic { color: var(--muted); flex: none; }
-.place-list li[data-i] span { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-.place-list li[data-i] small { color: var(--muted); font-size: .84rem; }
-.place-list li.active, .place-list li[data-i]:hover { background: var(--bg-2); }
+.place-list li[data-i], .place-list li[data-add] { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border-radius: 12px; cursor: pointer; min-height: 48px; }
+.place-list li[data-i] .ic, .place-list li[data-add] .ic { color: var(--muted); flex: none; }
+.place-list li[data-i] span, .place-list li[data-add] span { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.place-list li[data-i] small, .place-list li[data-add] small { color: var(--muted); font-size: .84rem; }
+.place-list li.active, .place-list li[data-i]:hover, .place-list li[data-add]:hover { background: var(--bg-2); }
 .place-credit { font-size: .72rem; color: var(--muted); padding: .35rem .7rem .15rem; text-align: right; }
 .place-status { min-height: 1.3rem; margin: .4rem 0 .1rem; font-size: .9rem; display: flex; align-items: center; gap: .35rem; }
 .place-status.ok { color: #1f7a32; }
@@ -1027,3 +1027,15 @@ svg.ic { flex-shrink: 0; }
 .tz-list button:hover, .tz-list button:focus-visible { background: var(--soft, rgba(0,0,0,.04)); }
 .tz-list button.on { font-weight: 700; }
 @media (max-width: 560px) { .tz-btn span { display: none; } }
+
+/* ---------- adding an area that isn't listed ---------- */
+.place-list li.place-addrow { border-top: 1px solid var(--line); margin-top: .2rem; }
+.place-list li.place-addrow b { color: var(--accent, #3d4fd9); }
+.place-add { margin: .3rem 0 1rem; padding: .9rem 1rem; border-radius: 14px; background: var(--bg-2); }
+.place-add .field { margin-bottom: .7rem; }
+.place-add-head { display: flex; align-items: center; gap: .4rem; margin: 0 0 .7rem; }
+.place-add-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.place-add .check.small { font-size: .88rem; margin-bottom: .7rem; }
+.a-search { display: flex; gap: .5rem; margin: .8rem 0 1rem; max-width: 520px; }
+.a-search .input { flex: 1; }
+.a-row.is-hidden { opacity: .55; }

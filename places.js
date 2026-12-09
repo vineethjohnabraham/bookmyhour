@@ -15,7 +15,7 @@ const PLACE_KINDS = new Set([
 const CITY_KINDS = new Set(['city', 'town', 'municipality']);
 
 // Spellings and district names that mean the same city
-const CITY_ALIASES = {
+export const CITY_ALIASES = {
   bangalore: 'Bengaluru', 'bangalore north': 'Bengaluru', 'bangalore south': 'Bengaluru', 'bangalore east': 'Bengaluru',
   'bangalore urban': 'Bengaluru', 'bengaluru urban': 'Bengaluru', 'bengaluru north': 'Bengaluru', 'bengaluru south': 'Bengaluru',
   'bengaluru east': 'Bengaluru', bombay: 'Mumbai', 'mumbai suburban district': 'Mumbai', 'mumbai suburban': 'Mumbai',
@@ -45,8 +45,10 @@ const cityName = (s) => {
 let secret = 'change-me';
 export const setPlacesSecret = (s) => { secret = crypto.createHash('sha256').update(`places:${s}`).digest('hex'); };
 const round = (n) => Math.round(Number(n) * 1e5) / 1e5;
+// Areas from our own list may have no map position (lat/lng null).
+const coord = (n) => (n === null || n === undefined || n === '' ? '' : round(n));
 export const signPlace = (p) => crypto.createHmac('sha256', secret)
-  .update(`${p.city}|${p.locality}|${round(p.lat)}|${round(p.lng)}`).digest('base64url').slice(0, 32);
+  .update(`${p.city}|${p.locality}|${coord(p.lat)}|${coord(p.lng)}`).digest('base64url').slice(0, 32);
 
 /** Checks a place sent back by the browser. Returns { city, locality, lat, lng } or null. */
 export function verifyPlace(p) {
@@ -54,9 +56,9 @@ export function verifyPlace(p) {
   const place = {
     city: String(p.city || '').trim().slice(0, 60),
     locality: String(p.locality || '').trim().slice(0, 80),
-    lat: round(p.lat), lng: round(p.lng),
+    lat: coord(p.lat) === '' ? null : round(p.lat), lng: coord(p.lng) === '' ? null : round(p.lng),
   };
-  if (!place.city || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return null;
+  if (!place.city || (place.lat !== null && !Number.isFinite(place.lat)) || (place.lng !== null && !Number.isFinite(place.lng))) return null;
   const expected = Buffer.from(signPlace(place));
   const got = Buffer.from(String(p.sig || ''));
   return expected.length === got.length && crypto.timingSafeEqual(expected, got) ? place : null;
@@ -84,7 +86,7 @@ function toPlace(f) {
     city = metro;
   }
   const place = { city, locality, lat: round(lat), lng: round(lng) };
-  return { ...place, state, label: [locality, city, state].filter(Boolean).join(', '), sig: signPlace(place) };
+  return { ...place, state, label: [locality, city, state].filter(Boolean).join(', '), sig: signPlace(place), source: 'map' };
 }
 
 const cache = new Map(); // query -> { at, places }

@@ -121,6 +121,23 @@ CREATE TABLE IF NOT EXISTS messages (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- One-time tokens for email verification and password reset (only a SHA-256 hash is stored)
+-- Areas people pick as their location: city + locality ('' = the city itself)
+CREATE TABLE IF NOT EXISTS areas (
+  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  city       VARCHAR(60)   NOT NULL,
+  locality   VARCHAR(80)   NOT NULL DEFAULT '',
+  state      VARCHAR(60)   NOT NULL DEFAULT '',
+  lat        DOUBLE        NULL,
+  lng        DOUBLE        NULL,
+  source     VARCHAR(10)   NOT NULL DEFAULT 'seed',  -- seed | map | member
+  added_by   INT UNSIGNED  NULL,
+  hidden     TINYINT(1)    NOT NULL DEFAULT 0,       -- removed by an admin
+  created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_areas (city, locality),
+  KEY idx_areas_locality (locality)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS site_settings (
   k          VARCHAR(40)   NOT NULL,                 -- e.g. alert_emails
   v          VARCHAR(1000) NOT NULL DEFAULT '',
