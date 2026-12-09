@@ -4,10 +4,15 @@ import { $, esc, icon, memberCard, loaderHTML, pageBand, navigate, setMeta } fro
 import { requireLogin } from '../auth.js';
 import { addSocietyModal, societyCard } from '../society-ui.js';
 
-/** Members | Societies switch at the top of Explore. */
-const viewTabs = (view) => `<div class="seg explore-tabs" role="tablist" aria-label="Explore">
-  <a role="tab" href="/explore" class="${view === 'members' ? 'active' : ''}" aria-selected="${view === 'members'}">${icon('users', 17)} Members</a>
-  <a role="tab" href="/explore?view=societies" class="${view === 'societies' ? 'active' : ''}" aria-selected="${view === 'societies'}">${icon('home', 17)} Societies</a></div>`;
+/** Members | Societies: underline tabs, each with how many there are. */
+const viewTabs = (view) => `<nav class="explore-tabs" role="tablist" aria-label="Explore">
+  <a role="tab" href="/explore" class="${view === 'members' ? 'active' : ''}" aria-selected="${view === 'members'}">${icon('users', 18)} Members<span class="tab-count" data-count="members">${state.meta?.stats?.members ?? ''}</span></a>
+  <a role="tab" href="/explore?view=societies" class="${view === 'societies' ? 'active' : ''}" aria-selected="${view === 'societies'}">${icon('home', 18)} Societies<span class="tab-count" data-count="societies"></span></a></nav>`;
+/** Fill in the societies count (one small, cached request). */
+const fillSocietyCount = (el) => api('/societies').then(({ societies }) => {
+  const c = el.querySelector('[data-count="societies"]');
+  if (c) c.textContent = societies.length;
+}).catch(() => {});
 
 export async function explore(el, { params, signal }) {
   if (params.get('view') === 'societies') return societiesView(el);
@@ -49,6 +54,7 @@ export async function explore(el, { params, signal }) {
   </div>`;
 
   const results = $('#results', el);
+  fillSocietyCount(el);
   let seq = 0;
 
   const syncUI = () => {
@@ -61,7 +67,9 @@ export async function explore(el, { params, signal }) {
     const p = new URLSearchParams(Object.entries(f).filter(([k, v]) => v && !(k === 'type' && v === 'all')));
     history.replaceState(null, '', `/explore${p.size ? `?${p}` : ''}`);
     const my = ++seq;
-    const { members } = await api(`/members?${p}`);
+    const { members, total } = await api(`/members?${p}`);
+    const mc = el.querySelector('[data-count="members"]');
+    if (mc && total !== undefined) mc.textContent = total; // everyone they can see, before filters
     if (my !== seq || signal.aborted) return;
     $('#count', el).innerHTML = `<b>${members.length}</b> ${members.length === 1 ? 'member' : 'members'}`;
     results.innerHTML = members.length
@@ -102,6 +110,7 @@ async function societiesView(el) {
     <div id="s-results">${loaderHTML}</div>
   </div>`;
   const { societies } = await api('/societies');
+  $('[data-count="societies"]', el).textContent = societies.length;
   const draw = (q = '') => {
     const t = q.trim().toLowerCase();
     const list = societies.filter((s) => !t || [s.name, s.locality, s.city].join(' ').toLowerCase().includes(t));

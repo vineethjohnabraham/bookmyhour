@@ -1057,8 +1057,6 @@ svg.ic { flex-shrink: 0; }
 .vis-grid .check small { color: var(--muted); font-size: .82rem; }
 .a-two { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
 .warn-text { color: var(--bad); }
-.explore-tabs { margin-bottom: 1rem; display: inline-flex; }
-.explore-tabs a { display: inline-flex; align-items: center; gap: .4rem; text-decoration: none; color: inherit; }
 .seg a[role="tab"] { border-radius: 999px; padding: .45rem 1.05rem; min-height: 40px; font-weight: 500; color: var(--ink-2); transition: background .2s, color .2s; }
 .seg a[role="tab"].active { background: var(--ink); color: var(--sheet); font-weight: 600; }
 
@@ -1089,3 +1087,13 @@ svg.ic { flex-shrink: 0; }
 .soc-pm-add { aspect-ratio: 4 / 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; border: 2px dashed var(--line-2); border-radius: 12px; cursor: pointer; color: var(--muted); text-align: center; padding: .6rem; }
 .soc-pm-add:hover { border-color: var(--ink-2); color: var(--ink); }
 .soc-pm-add small { font-size: .78rem; }
+
+/* Explore: Members | Societies as underline tabs (page sections, not filters) */
+.explore-tabs { display: flex; gap: 1.6rem; margin: 0 0 1.4rem; border-bottom: 1px solid var(--line); background: none; padding: 0; border-radius: 0; }
+.explore-tabs a { display: inline-flex; align-items: center; gap: .45rem; padding: .7rem .1rem .8rem; margin-bottom: -1px; border-bottom: 3px solid transparent;
+  color: var(--muted); text-decoration: none; font-weight: 600; font-size: 1.05rem; transition: color .2s, border-color .2s; }
+.explore-tabs a:hover { color: var(--ink); }
+.explore-tabs a.active { color: var(--ink); border-bottom-color: var(--blue); }
+.explore-tabs .tab-count { font-size: .78rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: var(--bg-2); color: var(--muted); }
+.explore-tabs .tab-count:empty { display: none; }
+.explore-tabs a.active .tab-count { background: var(--blue-soft); color: var(--blue-text); }

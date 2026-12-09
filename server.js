@@ -409,7 +409,7 @@ app.get('/api/meta', async (req, res) => {
     today: todayStr(), bookingWindowDays: BOOKING_WINDOW_DAYS, devMail: DEV_MAIL,
     demoAccounts: demoEnabled() && !!(await one("SELECT 1 AS ok FROM users WHERE email = 'ananya@example.com'")),
     stats: {
-      members: (await one(`SELECT COUNT(*) AS n FROM users WHERE ${LIVE} AND visibility = 'public'`)).n,
+      members: (await one(`SELECT COUNT(*) AS n FROM users WHERE ${LIVE} AND visibility = 'public' AND email <> ?`, SUPERADMIN_EMAIL)).n,
       providers: (await one('SELECT COUNT(DISTINCT user_id) AS n FROM skills WHERE active = 1')).n,
       skills: (await one('SELECT COUNT(*) AS n FROM skills WHERE active = 1')).n,
       cities: (await one("SELECT COUNT(DISTINCT city) AS n FROM users WHERE city <> ''")).n,
