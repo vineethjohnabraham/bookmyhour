@@ -46,6 +46,8 @@ export function registerAdmin(app, h) {
         practitioners: await n('SELECT COUNT(DISTINCT user_id) AS n FROM skills WHERE active = 1'),
         verified: await n('SELECT COUNT(*) AS n FROM users WHERE email_verified = 1'),
         demo: await n('SELECT COUNT(*) AS n FROM users WHERE is_demo = 1'),
+        demoOff: await n("SELECT COUNT(*) AS n FROM users WHERE is_demo = 1 AND approval = 'hidden'"),
+        demoSwitchOff: await demoSwitchedOff(),
         newThisWeek: await n('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', weekAgo),
         pending: await n("SELECT COUNT(*) AS n FROM users WHERE approval = 'pending'"),
       },
@@ -453,6 +455,7 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-hei
     const hash = await bcrypt.hash(password, 10);
     const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 19) + 'Z';
     let created = 0;
+    const startAs = (await demoSwitchedOff()) ? 'hidden' : 'approved'; // while sample accounts are off, new ones start off too
     const taken = new Set((await all('SELECT handle FROM users WHERE handle IS NOT NULL')).map((r) => r.handle));
     const freeHandle = (p) => {
       for (const h of [normaliseHandle(p.name), normaliseHandle(`${p.name} ${p.locality}`).slice(0, 30), ...[2, 3, 4, 5].map((n) => `${normaliseHandle(p.name).slice(0, 27)}${n}`)]) {
@@ -465,9 +468,9 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-hei
         if (existing.has(p.email)) continue;
         if (!CITIES.includes(p.city)) p.city = 'Bengaluru';
         const r = await q.run(
-          `INSERT INTO users (name, email, password_hash, tagline, bio, city, locality, languages, interests, avatar_hue, is_provider, email_verified, is_demo, created_at, handle)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1, 1, ?, ?)`,
-          p.name, p.email, hash, p.tagline, p.bio, p.city, p.locality, p.languages, p.hue, ago(5 + (i % 120)), freeHandle(p));
+          `INSERT INTO users (name, email, password_hash, tagline, bio, city, locality, languages, interests, avatar_hue, is_provider, email_verified, is_demo, created_at, handle, approval)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 1, 1, 1, ?, ?, ?)`,
+          p.name, p.email, hash, p.tagline, p.bio, p.city, p.locality, p.languages, p.hue, ago(5 + (i % 120)), freeHandle(p), startAs);
         for (const s of p.skills) {
           if (!CATEGORY_IDS.includes(s.category)) continue;
           await q.run('INSERT INTO skills (user_id, category, title, description, price, duration, mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -480,6 +483,35 @@ h1{font-size:26px;letter-spacing:-.03em;margin:0 0 10px}p{color:#4b5160;line-hei
       }
     });
     res.json({ created, skipped: people.length - created, first: people[0].email, last: people.at(-1).email });
+  });
+
+  // ---------- switch every sample account off (or back on) ----------
+  // Off: hidden from the site and search, can't be booked, can't log in; upcoming bookings with them
+  // are cancelled (and both sides emailed). Sample accounts created while it's off start off too.
+  const demoSwitchedOff = async () => (await one("SELECT v FROM site_settings WHERE k = 'demo_off'"))?.v === '1';
+  async function setDemoSwitch(off) {
+    if (await one("SELECT k FROM site_settings WHERE k = 'demo_off'")) await run("UPDATE site_settings SET v = ? WHERE k = 'demo_off'", off ? '1' : '0');
+    else await run("INSERT INTO site_settings (k, v) VALUES ('demo_off', ?)", off ? '1' : '0');
+  }
+  app.post('/api/admin/demo/switch', admin, async (req, res) => {
+    const off = req.body?.active === false;
+    let changed = 0, cancelled = 0;
+    if (off) {
+      const ids = (await all("SELECT id FROM users WHERE is_demo = 1 AND approval = 'approved'")).map((r) => r.id);
+      if (ids.length) {
+        const list = ids.join(',');
+        const open = await all(`SELECT id FROM bookings WHERE (provider_id IN (${list}) OR client_id IN (${list})) AND status IN ('pending', 'confirmed') AND date >= ?`, todayStr());
+        for (const b of open) await run("UPDATE bookings SET status = 'cancelled' WHERE id = ?", b.id);
+        if (open.length) h.bookingChanged?.(open.map((b) => b.id));
+        cancelled = open.length;
+        changed = (await run(`UPDATE users SET approval = 'hidden' WHERE id IN (${list})`)).changes;
+        for (const id of ids) await endSessions(id);
+      }
+    } else {
+      changed = (await run("UPDATE users SET approval = 'approved' WHERE is_demo = 1 AND approval = 'hidden'")).changes;
+    }
+    await setDemoSwitch(off);
+    res.json({ off, changed, cancelled });
   });
 
   app.delete('/api/admin/demo', admin, async (req, res) => {

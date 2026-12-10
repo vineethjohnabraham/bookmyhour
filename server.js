@@ -98,7 +98,7 @@ const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1)
 
 async function auth(req, res, next) {
   const id = req.session.userId;
-  if (!id || !await one("SELECT id FROM users WHERE id = ? AND approval <> 'rejected'", id)) {
+  if (!id || !await one("SELECT id FROM users WHERE id = ? AND approval NOT IN ('rejected', 'hidden')", id)) {
     return res.status(401).json({ error: 'Please log in first' });
   }
   req.uid = id;
@@ -558,6 +558,7 @@ app.post('/api/auth/login', async (req, res) => {
     (password !== password.trim() && (await bcrypt.compare(password.trim(), u.password_hash))));
   if (!matches) fail(401, byPhone ? 'Mobile number or password is incorrect' : 'Email or password is incorrect');
   if (u.approval === 'rejected') fail(403, 'This account was not approved. If you think this is a mistake, write to hello@bookmyhour.in.');
+  if (u.approval === 'hidden') fail(403, 'This sample account is switched off.');
   await login(req, u.id);
   res.json({ user: await getMe(u.id), counts: await counts(u.id) });
 });

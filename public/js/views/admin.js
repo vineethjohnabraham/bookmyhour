@@ -558,7 +558,16 @@ async function areas(body, q = '') {
 // ---------------------------------------------------------------- sample practitioners
 async function samples(body) {
   const s = await api('/admin/stats');
+  const off = s.users.demoSwitchOff;
   body.innerHTML = `
+    <div class="panel a-samples a-switch ${off ? 'is-off' : ''}">
+      <div class="panel-head"><h2>${off ? 'Sample accounts are switched off' : 'Sample accounts are on'}</h2>${icon(off ? 'eyeOff' : 'eye', 22)}</div>
+      <p>${off
+        ? `All ${s.users.demo} sample accounts are hidden from the site and can't be booked or log in. Sample accounts you create now start switched off too.`
+        : `${s.users.demo} sample account${s.users.demo === 1 ? ' is' : 's are'} showing on the site${s.users.demoOff ? ` (${s.users.demoOff} switched off)` : ''}. Switch them all off with one click. Nothing is deleted, so you can switch them back on any time.`}</p>
+      <button class="btn ${off ? 'btn-primary' : 'btn-danger'} btn-block" id="a-demo-switch" ${s.users.demo || off ? '' : 'disabled'}>
+        ${icon(off ? 'eye' : 'eyeOff', 18)} ${off ? `Switch all ${s.users.demo} sample accounts back on` : `Switch off all ${s.users.demo} sample accounts`}</button>
+    </div>
     <div class="panel a-samples">
       <div class="panel-head"><h2>Sample practitioners</h2>${icon('users', 22)}</div>
       <p>Create practitioners across north Bengaluru (Hennur, Hebbal, Indiranagar, Marathahalli, Devanahalli, Yelahanka, Thanisandra and more), each with real-looking sessions, prices and weekly hours, so visitors can browse and request them.</p>
@@ -590,6 +599,20 @@ async function samples(body) {
       box.hidden = false;
       busy(btn, false);
     }
+  });
+  $('#a-demo-switch', body).addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!off && !(await confirmModal(`Switch off all ${s.users.demo} sample accounts?`,
+      'They disappear from the site and search, and can no longer be booked or log in. Any upcoming bookings with them are cancelled and both sides are emailed. New sample accounts will start switched off. You can switch them back on any time.',
+      { okText: 'Switch them off', danger: true }))) return;
+    busy(btn, true, off ? 'Switching on' : 'Switching off');
+    try {
+      const r = await api('/admin/demo/switch', { method: 'POST', body: { active: off } });
+      toast(r.off
+        ? `Switched off ${r.changed} sample account${r.changed === 1 ? '' : 's'}${r.cancelled ? `, cancelled ${r.cancelled} upcoming booking${r.cancelled === 1 ? '' : 's'}` : ''}`
+        : `Switched ${r.changed} sample account${r.changed === 1 ? '' : 's'} back on`, 'ok', 7000);
+    } catch (err) { toast(err.message, 'bad'); }
+    samples(body);
   });
   $('#a-demo-del', body).addEventListener('click', async () => {
     if (!(await confirmModal('Delete all sample accounts?', `This permanently removes ${s.users.demo} sample practitioners with their sessions, bookings and messages.`, { okText: 'Delete them', danger: true }))) return;

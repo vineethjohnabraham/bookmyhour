@@ -1109,3 +1109,5 @@ svg.ic { flex-shrink: 0; }
 .pm-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .pm-side textarea { font-size: .88rem; }
 @media (max-width: 720px) { .pm-grid { grid-template-columns: 1fr; } .pm-preview { max-width: 360px; margin: 0 auto; } }
+.a-switch.is-off { background: #fff6e0; border-color: #f2c14e; }
+[data-theme="dark"] .a-switch.is-off { background: #2a2414; border-color: #6b5520; }
