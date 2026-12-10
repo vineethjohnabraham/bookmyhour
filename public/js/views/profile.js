@@ -4,6 +4,7 @@ import { requireLogin } from '../auth.js';
 import { art, CAT_ART } from '../art.js';
 import { addToCalendar } from '../calendar-ui.js';
 import { sharePage } from '../handle-ui.js';
+import { openPosterMaker } from '../poster-ui.js';
 import {
   $, esc, icon, avatar, bigName, initials, cat, money, fmtDate, fmtMin, fmtHour, fmtSlot, fmtWhen, isIST, tzName, addDays, dateObj, WEEKDAYS,
   MODE_TEXT, modeLabel, stars, place, timeAgo, openModal, toast, busy, navigate, setMeta,
@@ -54,7 +55,8 @@ export async function profile(el, { match, params, signal }) {
         <div class="phead-actions">
           ${isMe
             ? `<a class="btn btn-primary" href="/profile">${icon('edit', 18)} Edit profile</a>
-               <button class="btn" id="share-btn">${icon('send', 18)} Share my page</button>`
+               <button class="btn" id="share-btn">${icon('send', 18)} Share my page</button>
+               ${isPro ? `<button class="btn" id="poster-btn">${icon('camera', 18)} Make a poster</button>` : ''}`
             : `${m.can_message ? `<button class="btn" id="msg-btn">${icon('message', 18)} Message</button>` : ''}
                <button class="btn" id="share-btn" aria-label="Share this page">${icon('send', 18)} Share</button>
                ${isPro ? `<a class="btn btn-primary" href="#book" id="jump-book">${icon('calendar', 18)} Book a session</a>` : ''}`}
@@ -168,6 +170,7 @@ export async function profile(el, { match, params, signal }) {
   </div>` : ''}`;
 
   $('#share-btn', el)?.addEventListener('click', () => sharePage(m, { mine: isMe }));
+  $('#poster-btn', el)?.addEventListener('click', () => openPosterMaker(m.id, { mine: true }));
   $('#msg-btn', el)?.addEventListener('click', () => requireLogin(() => { navigate(`/messages/${m.id}`); }));
   $('#jump-book', el)?.addEventListener('click', (e) => { e.preventDefault(); $('#book', el).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 

@@ -1097,3 +1097,15 @@ svg.ic { flex-shrink: 0; }
 .explore-tabs .tab-count { font-size: .78rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; background: var(--bg-2); color: var(--muted); }
 .explore-tabs .tab-count:empty { display: none; }
 .explore-tabs a.active .tab-count { background: var(--blue-soft); color: var(--blue-text); }
+
+/* ---------- poster maker ---------- */
+.pm-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.4rem; align-items: start; }
+.pm-preview canvas { width: 100%; height: auto; border-radius: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.18); display: block; }
+.pm-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin-bottom: 1rem; }
+.pm-choice { border: 2px solid var(--line); border-radius: 14px; background: var(--surface); padding: .45rem; cursor: pointer; display: flex; flex-direction: column; gap: .15rem; text-align: left; font: inherit; color: inherit; }
+.pm-choice canvas { width: 100%; height: auto; border-radius: 8px; display: block; margin-bottom: .3rem; }
+.pm-choice small { color: var(--muted); font-size: .74rem; line-height: 1.2; }
+.pm-choice.active { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.pm-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.pm-side textarea { font-size: .88rem; }
+@media (max-width: 720px) { .pm-grid { grid-template-columns: 1fr; } .pm-preview { max-width: 360px; margin: 0 auto; } }

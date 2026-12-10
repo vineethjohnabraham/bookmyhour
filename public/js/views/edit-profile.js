@@ -4,6 +4,7 @@ import { $, esc, icon, avatar, money, fmtHour, isIST, WEEKDAYS, MODE_TEXT, needL
 import { resendVerification } from './account.js';
 import { calendarPanel } from '../calendar-ui.js';
 import { handleInput, wireHandle, sharePage, pageUrl } from '../handle-ui.js';
+import { openPosterMaker } from '../poster-ui.js';
 import { placeInput, wirePlace } from '../place-ui.js';
 import { practicePicker, wirePracticePicker, refreshPractices } from '../practice-ui.js';
 import { joinModal, visibilityChoice, addSocietyModal } from '../society-ui.js';
@@ -102,6 +103,7 @@ export async function editProfile(el) {
             <div class="share-row">
               <button class="btn btn-primary" type="submit">${me.handle ? 'Save link' : 'Create my link'}</button>
               <button class="btn" type="button" id="share-mine">${icon('send', 16)} Share my page</button>
+              <button class="btn" type="button" id="poster-mine">${icon('camera', 16)} Make a poster</button>
               <a class="btn btn-ghost" id="view-mine" href="${me.handle ? `/${esc(me.handle)}` : `/member/${me.id}`}">${icon('eye', 16)} View</a>
             </div>
           </form>
@@ -252,6 +254,7 @@ export async function editProfile(el) {
     busy(btn, false);
   });
   $('#share-mine', el).addEventListener('click', () => sharePage({ ...me, handle: me.handle }, { mine: true }));
+  $('#poster-mine', el).addEventListener('click', () => openPosterMaker(me.id, { mine: true }));
 
   // ----- points -----
   drawPoints($('#points', el));
