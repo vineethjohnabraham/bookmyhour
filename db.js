@@ -118,6 +118,7 @@ async function mysqlImpl() {
       if (has.has('societies.id') && !has.has('societies.status')) {
         await pool.query("ALTER TABLE societies ADD COLUMN status VARCHAR(10) NOT NULL DEFAULT 'live', ADD COLUMN requested_by INT UNSIGNED NULL");
       }
+      if (!has.has('bookings.review_asked')) await pool.query('ALTER TABLE bookings ADD COLUMN review_asked TINYINT(1) NOT NULL DEFAULT 0');
       if (!has.has('users.society_id')) {
         await pool.query(`ALTER TABLE users ADD COLUMN society_id INT UNSIGNED NULL, ADD COLUMN society_role VARCHAR(10) NOT NULL DEFAULT '',
           ADD COLUMN society_status VARCHAR(10) NOT NULL DEFAULT '', ADD COLUMN flat VARCHAR(30) NOT NULL DEFAULT '',
@@ -212,6 +213,7 @@ async function sqliteImpl() {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle) WHERE handle IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
       if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
+      if (!cols('bookings').includes('review_asked')) db.exec('ALTER TABLE bookings ADD COLUMN review_asked INTEGER NOT NULL DEFAULT 0');
       if (!cols('bookings').includes('series_id')) db.exec('ALTER TABLE bookings ADD COLUMN series_id TEXT; ALTER TABLE bookings ADD COLUMN series_rule TEXT;');
       db.exec('CREATE INDEX IF NOT EXISTS idx_bookings_series ON bookings(series_id)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
@@ -296,6 +298,7 @@ const SQLITE_SCHEMA = `
     status      TEXT NOT NULL DEFAULT 'pending',
     series_id   TEXT,
     series_rule TEXT,
+    review_asked INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS reviews (

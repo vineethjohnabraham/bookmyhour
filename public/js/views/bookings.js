@@ -78,6 +78,17 @@ export async function bookings(el, { params, signal }) {
 
   window.addEventListener('bmh:booking', () => render(), { signal });
   await render();
+  // From the "How was your session?" email: open the rating box for that booking
+  const ask = Number(params.get('review'));
+  if (ask) {
+    history.replaceState(null, '', '/bookings?tab=mine');
+    const { asClient } = await api('/bookings').catch(() => ({ asClient: [] }));
+    const b = asClient.find((x) => x.id === ask);
+    if (!b) toast("We couldn't find that session in your bookings", 'bad');
+    else if (b.my_rating) toast(`You already rated this session ${b.my_rating}★. Thank you!`, 'ok');
+    else if (b.status !== 'confirmed' || !b.past) toast('You can rate this session once it has happened', '');
+    else reviewModal(b.id, b.provider_name, render);
+  }
 }
 
 function fixture(b, tab, seriesList) {

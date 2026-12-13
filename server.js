@@ -394,6 +394,31 @@ async function shapeMessage(m) {
   return { ...m, from_name: from?.name, from_hue: from?.avatar_hue };
 }
 
+/**
+ * "Priya sent you a message": emailed for the first unread message from someone. While earlier
+ * ones from them are still unread, no more emails, so a quick back-and-forth doesn't flood the inbox.
+ */
+function notifyNewMessage(fromId, toId, body) {
+  (async () => {
+    const unread = Number((await one("SELECT COUNT(*) AS n FROM messages WHERE from_id = ? AND to_id = ? AND is_read = 0 AND kind = 'text'", fromId, toId)).n);
+    if (unread !== 1) return;
+    const from = await one('SELECT name FROM users WHERE id = ?', fromId);
+    const to = await one('SELECT name, email, approval FROM users WHERE id = ?', toId);
+    if (!from || !to || to.approval !== 'approved') return;
+    const preview = body.length > 280 ? `${body.slice(0, 277).trimEnd()}…` : body;
+    await sendMail({
+      to: to.email,
+      subject: `${from.name} sent you a message on BookMyHour`,
+      ...layout({
+        heading: `New message from ${from.name}`,
+        intro: `Hi ${to.name.split(' ')[0]}, ${from.name} wrote:\n\n“${preview}”`,
+        button: 'Log in to reply', url: `${APP_URL}/messages/${fromId}`,
+        outro: "We email you once per conversation until you've read it, so you won't get one for every message.",
+      }),
+    });
+  })().catch(mailError);
+}
+
 async function sendMessage(fromId, toId, body, kind = 'text') {
   const r = await run('INSERT INTO messages (from_id, to_id, body, kind) VALUES (?, ?, ?, ?)', fromId, toId, body, kind);
   const msg = await shapeMessage(await one('SELECT * FROM messages WHERE id = ?', r.insertId));
@@ -1198,6 +1223,38 @@ app.post('/api/bookings/:id/review', auth, async (req, res) => {
   res.status(201).json({ ok: true });
 });
 
+// ---------- "How was your session?" ----------
+// About an hour after a confirmed session ends, email the member once, asking them to rate it.
+// Each booking is claimed with an update first, so two copies of the app never both send it.
+const REVIEW_ASK_AFTER_MIN = 60;
+async function askForReviews() {
+  const today = todayStr();
+  const due = await all(`
+    SELECT b.id, b.date, b.start_min, b.end_min, s.title, p.name AS provider_name, p.is_demo AS provider_demo,
+           c.name AS client_name, c.email AS client_email, c.approval AS client_approval
+    FROM bookings b JOIN skills s ON s.id = b.skill_id JOIN users p ON p.id = b.provider_id JOIN users c ON c.id = b.client_id
+    WHERE b.status = 'confirmed' AND b.review_asked = 0 AND b.date >= ? AND b.date <= ?
+      AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.booking_id = b.id)`, addDays(today, -3), today);
+  for (const b of due) {
+    if (!isPast(b.date, b.end_min + REVIEW_ASK_AFTER_MIN)) continue;
+    if (!(await run('UPDATE bookings SET review_asked = 1 WHERE id = ? AND review_asked = 0', b.id)).changes) continue;
+    if (Number(b.provider_demo) || b.client_approval !== 'approved') continue; // sample sessions, switched-off members
+    const first = b.provider_name.split(' ')[0];
+    sendMail({
+      to: b.client_email,
+      subject: `How was your session with ${first}?`,
+      ...layout({
+        heading: `How was ${b.title}?`,
+        intro: `Hi ${b.client_name.split(' ')[0]}, you had ${b.title} with ${b.provider_name} on ${fmtDate(b.date)} at ${fmtMin(b.start_min)}. A quick rating takes 10 seconds: it helps ${first}, and helps others choose.`,
+        button: 'Rate it ★', url: `${APP_URL}/bookings?tab=mine&review=${b.id}`,
+        outro: "Only you can rate this session, once. If it didn't happen, just ignore this email.",
+      }),
+    }).catch(mailError);
+  }
+}
+setTimeout(() => askForReviews().catch((e) => console.error('Review emails:', e.message)), 60e3).unref();
+setInterval(() => askForReviews().catch((e) => console.error('Review emails:', e.message)), 10 * 60e3).unref();
+
 // ---------- calendar ----------
 const feedUrls = (token) => {
   const https = `${APP_URL}/cal/${token}.ics`;
@@ -1293,7 +1350,9 @@ app.post('/api/messages/:userId', auth, async (req, res) => {
   if (!await one('SELECT 1 FROM users WHERE id = ?', other)) fail(404, 'Member not found');
   const body = text(req.body?.body, 2000, { required: true, label: 'Message' });
   if (!(await canMessage(req.uid, other))) fail(403, 'You can send messages once a booking between you has been accepted.');
-  res.status(201).json({ message: await sendMessage(req.uid, other, body) });
+  const message = await sendMessage(req.uid, other, body);
+  notifyNewMessage(req.uid, other, body);
+  res.status(201).json({ message });
 });
 
 // ---------- dev mailbox (local development only, localhost only) ----------

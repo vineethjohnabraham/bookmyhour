@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   status      VARCHAR(16)  NOT NULL DEFAULT 'pending', -- pending | confirmed | declined | cancelled
   series_id   VARCHAR(16)  NULL,                    -- same value for every session of a recurring booking
   series_rule VARCHAR(12)  NULL,                    -- weekly | biweekly
+  review_asked TINYINT(1)  NOT NULL DEFAULT 0,       -- the member was emailed to rate it
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_bookings_prov (provider_id, date),
