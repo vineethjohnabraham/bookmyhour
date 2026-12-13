@@ -80,6 +80,7 @@ async function composer(box, { template = 'poster', fixed = null, onSent } = {})
   const payload = () => ({
     kind: f.dataset.kind, subject: f.subject.value, heading: f.heading.value, body: f.body.value, button: f.button.value, url: f.url.value,
     confirmedOnly: f.confirmedOnly.checked, ...(fixed ? { audience: 'ids', ids: fixed.ids } : { audience: f.audience.value }),
+    features: (f.dataset.features || '').split(',').filter(Boolean),
   });
   let seq = 0;
   async function count() {
@@ -95,7 +96,7 @@ async function composer(box, { template = 'poster', fixed = null, onSent } = {})
       $('[type=submit]', f).disabled = !n;
     } catch (e) { if (mine === seq) el.textContent = e.message; }
   }
-  f.template.addEventListener('change', () => fillFrom(f.template.value));
+  f.template.addEventListener('change', () => { f.dataset.features = ''; fillFrom(f.template.value); });
   f.audience?.addEventListener('change', count);
   f.confirmedOnly.addEventListener('change', count);
   const fail = (e) => { err.textContent = e.message; err.hidden = false; };
@@ -128,7 +129,17 @@ async function composer(box, { template = 'poster', fixed = null, onSent } = {})
     } catch (x) { busy(b, false); fail(x); }
   });
   fillFrom(template);
-  return t;
+  // Fill the form from the What's new list (and remember which features it announces)
+  return {
+    use(v, featureIds) {
+      for (const k of ['subject', 'heading', 'body', 'button', 'url']) f[k].value = v[k];
+      if (f.audience && v.audience) f.audience.value = v.audience;
+      f.dataset.kind = 'broadcast';
+      f.dataset.features = featureIds.join(',');
+      count();
+      f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+  };
 }
 
 // ---------------------------------------------------------------- activity
@@ -168,9 +179,40 @@ export async function activity(body, show = 'day') {
 }
 
 // ---------------------------------------------------------------- emails
+const FOR = { all: 'Everyone', practitioners: 'Practitioners', members: 'People booking', societies: 'Societies' };
+const day = (ds) => new Date(`${ds}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** An email about the chosen features: one feature gets its own email, several get a list. */
+function featureEmail(list) {
+  const one = list.length === 1 ? list[0] : null;
+  const onlyPros = list.every((x) => x.for === 'practitioners');
+  return {
+    subject: one ? `New on BookMyHour: ${one.title}` : `What's new on BookMyHour: ${list[0].title} and ${list.length - 1} more`,
+    heading: one ? one.title : "What's new on BookMyHour",
+    body: `Hi {first},\n\n${one ? one.text : `Here's what's new:\n\n${list.map((x) => `• ${x.title}: ${x.text}`).join('\n\n')}`}\n\nTake a look, and let us know what you think.`,
+    button: one ? 'Try it' : "See what's new",
+    url: one ? one.url : '/',
+    audience: onlyPros ? 'practitioners' : 'all',
+  };
+}
+
 export async function emails(body) {
-  const { sends, perHour } = await api('/admin/emails');
+  const [{ sends, perHour }, { features }] = await Promise.all([api('/admin/emails'), api('/admin/features')]);
   body.innerHTML = `
+    <div class="panel"><div class="panel-head"><h2>What's new</h2>${icon('sparkles', 22)}</div>
+      <p class="muted">Every feature members can use, newest first. Tick the ones to announce and press <b>Use in email</b>: the email below is written for you, ready to check and send.</p>
+      <div class="wn-tools">
+        <button type="button" class="btn btn-sm" id="wn-new">Tick the ones not announced yet (${features.filter((x) => !x.announced).length})</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="wn-none">Clear</button>
+      </div>
+      <ul class="wn-list">${features.map((x) => `
+        <li><label class="wn-item">
+          <input type="checkbox" value="${esc(x.id)}">
+          <span><span class="wn-title"><b>${esc(x.title)}</b> <span class="a-tag">${FOR[x.for] || 'Everyone'}</span>${x.announced ? ` <span class="a-tag">Announced ${esc(new Date(x.announced).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}</span>` : ' <span class="a-tag warn">Not announced</span>'}</span>
+            <small>${esc(x.text)}</small><small class="muted">Added ${esc(day(x.date))}</small></span>
+        </label></li>`).join('')}</ul>
+      <button type="button" class="btn btn-primary" id="wn-use" disabled>${icon('send', 16)} Use in email</button>
+    </div>
     <div class="panel"><div class="panel-head"><h2>Email members</h2>${icon('send', 22)}</div>
       <p class="muted">Tell members about something new. Start from a template, check the preview, send yourself a test, then send. About ${perHour} emails go out each hour (set MAIL_PER_HOUR in cPanel to change it).</p>
       <div class="mail-box"></div></div>
@@ -184,6 +226,19 @@ export async function emails(body) {
           <div class="mail-progress"><span style="width:${pct}%"></span></div></div></div>`;
     }).join('') : '<p class="muted">Nothing sent yet.</p>'}</div>
     ${sends.some((s) => s.sent + s.failed < s.total) ? '<button class="btn btn-sm" id="mail-refresh">Refresh progress</button>' : ''}`;
-  composer($('.mail-box', body), { template: 'poster', onSent: () => emails(body) });
+  const form = await composer($('.mail-box', body), { template: 'poster', onSent: () => emails(body) });
   $('#mail-refresh', body)?.addEventListener('click', () => emails(body));
+  // What's new: tick features, then write the email from them
+  const boxes = [...body.querySelectorAll('.wn-item input')];
+  const picked = () => boxes.filter((c) => c.checked).map((c) => features.find((x) => x.id === c.value));
+  const use = $('#wn-use', body);
+  const sync = () => { const n = picked().length; use.disabled = !n; use.innerHTML = `${icon('send', 16)} Use ${n || ''} in email`.replace('  ', ' '); };
+  boxes.forEach((c) => c.addEventListener('change', sync));
+  $('#wn-new', body).addEventListener('click', () => { boxes.forEach((c) => { c.checked = !features.find((x) => x.id === c.value).announced; }); sync(); });
+  $('#wn-none', body).addEventListener('click', () => { boxes.forEach((c) => { c.checked = false; }); sync(); });
+  use.addEventListener('click', () => {
+    const list = picked();
+    form.use(featureEmail(list), list.map((x) => x.id));
+    toast(`Email written from ${list.length} feature${list.length === 1 ? '' : 's'}. Check it, preview, then send.`, 'ok');
+  });
 }

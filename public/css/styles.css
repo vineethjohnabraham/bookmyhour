@@ -1149,3 +1149,14 @@ svg.ic { flex-shrink: 0; }
 .bk-about { margin: .6rem 0 0; padding: .6rem .8rem; border-radius: 12px; background: var(--bg-2); font-size: .92rem; }
 .bk-about p { margin: .15rem 0; }
 .bk-about a { display: inline-flex; align-items: center; gap: .3rem; font-weight: 600; }
+/* admin: What's new checklist */
+.wn-tools { display: flex; gap: .5rem; flex-wrap: wrap; margin: .2rem 0 .8rem; }
+.wn-list { list-style: none; margin: 0 0 1rem; padding: 0; max-height: 440px; overflow: auto; border: 1px solid var(--line); border-radius: 14px; }
+.wn-list li + li { border-top: 1px solid var(--line); }
+.wn-item { display: flex; gap: .75rem; align-items: flex-start; padding: .75rem .9rem; cursor: pointer; }
+.wn-item input { width: 18px; height: 18px; margin-top: .2rem; flex: none; }
+.wn-item > span { display: flex; flex-direction: column; gap: .15rem; line-height: 1.35; }
+.wn-item small { font-size: .86rem; color: var(--ink-2); }
+.wn-item small.muted { color: var(--muted); font-size: .78rem; }
+.wn-item:hover { background: var(--bg-2); }
+.wn-title { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }

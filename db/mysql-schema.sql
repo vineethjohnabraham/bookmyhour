@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS broadcasts (
   button     VARCHAR(60)   NOT NULL DEFAULT '',
   url        VARCHAR(300)  NOT NULL DEFAULT '',
   audience   VARCHAR(60)   NOT NULL DEFAULT '',
+  features   VARCHAR(600)  NOT NULL DEFAULT '',    -- ",societies,profile-posters," (from features.js) it announced
   created_by INT UNSIGNED  NULL,
   created_at BIGINT        NOT NULL,
   PRIMARY KEY (id)

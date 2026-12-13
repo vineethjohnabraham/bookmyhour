@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { one, all, run } from './db.js';
+import { FEATURES } from './features.js';
 
 const HOUR = 3600e3, DAY = 24 * HOUR;
 const PER_HOUR = Math.max(10, Number(process.env.MAIL_PER_HOUR) || 200);   // the host's limit, with room for booking emails
@@ -110,6 +111,15 @@ export function registerEngage(app, h) {
     return (await all(`SELECT u.id FROM users u WHERE ${REACHABLE}${extra.map((e) => ` AND ${e}`).join('')}`, ...args)).map((r) => r.id);
   }
 
+  // What's new: every feature, and when each was last emailed about
+  app.get('/api/admin/features', auth, async (req, res) => {
+    await siteAdmin(req);
+    const sent = await all("SELECT features, created_at FROM broadcasts WHERE features <> '' ORDER BY created_at");
+    const last = {};
+    for (const s of sent) for (const id of s.features.split(',').filter(Boolean)) last[id] = Number(s.created_at);
+    res.json({ features: FEATURES.map((f) => ({ ...f, announced: last[f.id] || null })) });
+  });
+
   // How many people an audience reaches (before sending)
   app.post('/api/admin/emails/count', auth, async (req, res) => {
     await siteAdmin(req);
@@ -143,8 +153,11 @@ export function registerEngage(app, h) {
     const audience = String(b.audience || '');
     const ids = await audienceIds(audience, { ids: b.ids, confirmedOnly: b.confirmedOnly !== false, kind });
     if (!ids.length) fail(400, 'Nobody to send it to (everyone in that group has unsubscribed, or was emailed recently).');
-    const r = await run('INSERT INTO broadcasts (kind, subject, heading, body, button, url, audience, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      kind, email.subject, email.heading, email.body, email.button, email.url, audience === 'ids' ? `${ids.length} chosen members` : audience, me.id, Date.now());
+    const known = new Set(FEATURES.map((x) => x.id));
+    const features = (Array.isArray(b.features) ? b.features : []).map(String).filter((id) => known.has(id));
+    const r = await run('INSERT INTO broadcasts (kind, subject, heading, body, button, url, audience, features, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      kind, email.subject, email.heading, email.body, email.button, email.url, audience === 'ids' ? `${ids.length} chosen members` : audience,
+      features.length ? `,${features.join(',')},` : '', me.id, Date.now());
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
       await run(`INSERT INTO mail_queue (broadcast_id, user_id) VALUES ${chunk.map(() => '(?, ?)').join(', ')}`, ...chunk.flatMap((id) => [r.insertId, id]));
@@ -157,7 +170,7 @@ export function registerEngage(app, h) {
   // Past sends with their progress
   app.get('/api/admin/emails', auth, async (req, res) => {
     await siteAdmin(req);
-    const rows = await all(`SELECT b.id, b.kind, b.subject, b.audience, b.created_at,
+    const rows = await all(`SELECT b.id, b.kind, b.subject, b.audience, b.features, b.created_at,
         (SELECT COUNT(*) FROM mail_queue q WHERE q.broadcast_id = b.id) AS total,
         (SELECT COUNT(*) FROM mail_queue q WHERE q.broadcast_id = b.id AND q.sent_at IS NOT NULL AND q.error = '') AS sent,
         (SELECT COUNT(*) FROM mail_queue q WHERE q.broadcast_id = b.id AND q.error <> '') AS failed
