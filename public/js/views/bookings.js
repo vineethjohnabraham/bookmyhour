@@ -143,6 +143,11 @@ function fixture(b, tab, seriesList) {
         <span>${modeLabel(b.mode)}</span>
         <span>${icon('wallet', 15)} ${money(b.price)}</span>
       </div>
+      ${tab === 'requests' && (b.goal || b.about || b.linkedin) ? `<div class="bk-about">
+        ${b.goal ? `<p><b>Would like:</b> ${esc(b.goal)}</p>` : ''}
+        ${b.about ? `<p><b>About them:</b> ${esc(b.about)}</p>` : ''}
+        ${/^https:\/\/www\.linkedin\.com\//.test(b.linkedin || '') ? `<p><a href="${esc(b.linkedin)}" target="_blank" rel="noopener noreferrer">${icon('user', 14)} LinkedIn profile</a></p>` : ''}
+      </div>` : ''}
       ${b.note ? `<p class="note">“${esc(b.note)}”</p>` : ''}
     </div>
     <div class="fx-actions">${actions.join('')}</div>

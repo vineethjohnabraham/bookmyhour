@@ -41,20 +41,20 @@ if (smtpEnabled) {
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Branded HTML email with one call-to-action button. */
-export function layout({ heading, intro, button, url, outro }) {
+export function layout({ heading, intro, button, url, outro, unsubscribe }) {
   const html = `<!doctype html><html><body style="margin:0;background:#1f5eff;font-family:Helvetica,Arial,sans-serif;color:#0e0f12">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:28px;overflow:hidden">
       <tr><td style="padding:22px 28px 0;font:700 22px Helvetica,Arial,sans-serif;letter-spacing:-1px;color:#0e0f12">
-        <span style="display:inline-block;width:22px;height:22px;border-radius:50%;background:#ffc83d;vertical-align:-3px;margin-right:6px"></span>bookmy<span style="color:#1a4fd6">hour</span><span style="font:13px Helvetica,Arial,sans-serif;color:#6a7085">.in</span></td></tr>
+        <span style="display:inline-block;width:22px;height:22px;border-radius:50%;background:#ffc83d;vertical-align:-3px;margin-right:6px"></span>BookMy<span style="color:#1a4fd6">Hour</span><span style="font:13px Helvetica,Arial,sans-serif;color:#6a7085">.in</span></td></tr>
       <tr><td style="padding:22px 28px 8px"><h1 style="margin:0 0 12px;font:700 28px/1.15 Helvetica,Arial,sans-serif;letter-spacing:-1px">${escHtml(heading)}</h1>
         <p style="margin:0 0 22px;font-size:16px;line-height:1.6;color:#4b5160">${escHtml(intro).replace(/\n/g, '<br>')}</p>
         <a href="${escHtml(url)}" style="display:inline-block;background:#0e0f12;color:#ffffff;text-decoration:none;font:700 15px Helvetica,Arial,sans-serif;padding:14px 28px;border-radius:999px">${escHtml(button)}</a>
         <p style="margin:22px 0 0;font-size:13px;color:#6a7085;line-height:1.5">Or paste this link into your browser:<br><a href="${escHtml(url)}" style="color:#1a4fd6;word-break:break-all">${escHtml(url)}</a></p>
         <p style="margin:20px 0 26px;font-size:14px;color:#6a7085;line-height:1.6">${escHtml(outro)}</p></td></tr>
-      <tr><td style="background:#f3f5f9;padding:16px 28px;font-size:12px;color:#697083">BookMyHour.in · Book trainers, mentors, healers, readers and teachers.</td></tr>
+      <tr><td style="background:#f3f5f9;padding:16px 28px;font-size:12px;color:#697083">BookMyHour.in · Book trainers, mentors, healers, readers and teachers.${unsubscribe ? `<br><a href="${escHtml(unsubscribe)}" style="color:#697083">Unsubscribe from news and reminders</a>` : ''}</td></tr>
     </table></td></tr></table></body></html>`;
-  const text = `${heading}\n\n${intro}\n\n${button}: ${url}\n\n${outro}\n\n-- BookMyHour.in`;
+  const text = `${heading}\n\n${intro}\n\n${button}: ${url}\n\n${outro}\n\n-- BookMyHour.in${unsubscribe ? `\nUnsubscribe from news and reminders: ${unsubscribe}` : ''}`;
   return { html, text };
 }
 

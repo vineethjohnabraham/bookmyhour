@@ -118,6 +118,12 @@ async function mysqlImpl() {
       if (has.has('societies.id') && !has.has('societies.status')) {
         await pool.query("ALTER TABLE societies ADD COLUMN status VARCHAR(10) NOT NULL DEFAULT 'live', ADD COLUMN requested_by INT UNSIGNED NULL");
       }
+      if (!has.has('users.last_seen')) {
+        await pool.query('ALTER TABLE users ADD COLUMN last_seen BIGINT NULL, ADD COLUMN nudged_at BIGINT NULL, ADD COLUMN email_opt_out TINYINT(1) NOT NULL DEFAULT 0');
+      }
+      if (!has.has('bookings.goal')) {
+        await pool.query("ALTER TABLE bookings ADD COLUMN goal VARCHAR(300) NOT NULL DEFAULT '', ADD COLUMN about VARCHAR(300) NOT NULL DEFAULT '', ADD COLUMN linkedin VARCHAR(200) NOT NULL DEFAULT ''");
+      }
       if (!has.has('bookings.review_asked')) await pool.query('ALTER TABLE bookings ADD COLUMN review_asked TINYINT(1) NOT NULL DEFAULT 0');
       if (!has.has('users.society_id')) {
         await pool.query(`ALTER TABLE users ADD COLUMN society_id INT UNSIGNED NULL, ADD COLUMN society_role VARCHAR(10) NOT NULL DEFAULT '',
@@ -213,6 +219,8 @@ async function sqliteImpl() {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle) WHERE handle IS NOT NULL');
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL');
       if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
+      if (!userCols.includes('last_seen')) db.exec('ALTER TABLE users ADD COLUMN last_seen INTEGER; ALTER TABLE users ADD COLUMN nudged_at INTEGER; ALTER TABLE users ADD COLUMN email_opt_out INTEGER NOT NULL DEFAULT 0;');
+      if (!cols('bookings').includes('goal')) db.exec("ALTER TABLE bookings ADD COLUMN goal TEXT NOT NULL DEFAULT ''; ALTER TABLE bookings ADD COLUMN about TEXT NOT NULL DEFAULT ''; ALTER TABLE bookings ADD COLUMN linkedin TEXT NOT NULL DEFAULT '';");
       if (!cols('bookings').includes('review_asked')) db.exec('ALTER TABLE bookings ADD COLUMN review_asked INTEGER NOT NULL DEFAULT 0');
       if (!cols('bookings').includes('series_id')) db.exec('ALTER TABLE bookings ADD COLUMN series_id TEXT; ALTER TABLE bookings ADD COLUMN series_rule TEXT;');
       db.exec('CREATE INDEX IF NOT EXISTS idx_bookings_series ON bookings(series_id)');
@@ -261,6 +269,9 @@ const SQLITE_SCHEMA = `
     society_status TEXT NOT NULL DEFAULT '',
     flat          TEXT NOT NULL DEFAULT '',
     visibility    TEXT NOT NULL DEFAULT 'public',
+    last_seen     INTEGER,
+    nudged_at     INTEGER,
+    email_opt_out INTEGER NOT NULL DEFAULT 0,
     handle        TEXT,
     lat           REAL,
     lng           REAL,
@@ -299,6 +310,9 @@ const SQLITE_SCHEMA = `
     series_id   TEXT,
     series_rule TEXT,
     review_asked INTEGER NOT NULL DEFAULT 0,
+    goal        TEXT NOT NULL DEFAULT '',
+    about       TEXT NOT NULL DEFAULT '',
+    linkedin    TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS reviews (
@@ -331,6 +345,28 @@ const SQLITE_SCHEMA = `
     requested_by INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
+  CREATE TABLE IF NOT EXISTS broadcasts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL DEFAULT 'broadcast',
+    subject    TEXT NOT NULL,
+    heading    TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    button     TEXT NOT NULL DEFAULT '',
+    url        TEXT NOT NULL DEFAULT '',
+    audience   TEXT NOT NULL DEFAULT '',
+    created_by INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS mail_queue (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    broadcast_id INTEGER NOT NULL,
+    user_id      INTEGER NOT NULL,
+    claimed_at   INTEGER,
+    sent_at      INTEGER,
+    error        TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS idx_mail_queue_todo ON mail_queue(sent_at, claimed_at);
+  CREATE INDEX IF NOT EXISTS idx_mail_queue_broadcast ON mail_queue(broadcast_id);
   CREATE TABLE IF NOT EXISTS society_photos (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     society_id INTEGER NOT NULL,

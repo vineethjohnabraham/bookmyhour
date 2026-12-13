@@ -28,7 +28,10 @@ CREATE TABLE IF NOT EXISTS users (
   society_role   VARCHAR(10)   NOT NULL DEFAULT '',  -- member | committee | admin
   society_status VARCHAR(10)   NOT NULL DEFAULT '',  -- pending | approved | rejected (by their committee)
   flat           VARCHAR(30)   NOT NULL DEFAULT '',  -- flat / house number: their committee and site admins only
-  visibility     VARCHAR(10)   NOT NULL DEFAULT 'public', -- public | society (only approved neighbours see them)  -- zone they see times in, e.g. Asia/Dubai ('' = India time)
+  visibility     VARCHAR(10)   NOT NULL DEFAULT 'public', -- public | society (only approved neighbours see them)
+  last_seen      BIGINT        NULL,                 -- last time they used the site (ms since 1970)
+  nudged_at      BIGINT        NULL,                 -- last "we miss you" email (ms)
+  email_opt_out  TINYINT(1)    NOT NULL DEFAULT 0,   -- unsubscribed from news and reminders
   approval       VARCHAR(10)   NOT NULL DEFAULT 'approved', -- pending | approved | rejected (new sign-ups start as pending)
   handle         VARCHAR(30)   NULL,                -- custom page name: bookmyhour.in/<handle>
   lat            DOUBLE        NULL,                -- map position of their area (from the location search)
@@ -85,6 +88,9 @@ CREATE TABLE IF NOT EXISTS bookings (
   series_id   VARCHAR(16)  NULL,                    -- same value for every session of a recurring booking
   series_rule VARCHAR(12)  NULL,                    -- weekly | biweekly
   review_asked TINYINT(1)  NOT NULL DEFAULT 0,       -- the member was emailed to rate it
+  goal        VARCHAR(300) NOT NULL DEFAULT '',      -- what the member would like from it (for the host)
+  about       VARCHAR(300) NOT NULL DEFAULT '',      -- a little about the member (for the host)
+  linkedin    VARCHAR(200) NOT NULL DEFAULT '',      -- their LinkedIn profile, if they shared it
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_bookings_prov (provider_id, date),
@@ -155,6 +161,33 @@ CREATE TABLE IF NOT EXISTS society_photos (
   created_at TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_society_photos (society_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Emails sent a few at a time in the background (broadcasts, "we miss you"), so the host's hourly limit holds
+CREATE TABLE IF NOT EXISTS broadcasts (
+  id         INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  kind       VARCHAR(12)   NOT NULL DEFAULT 'broadcast', -- broadcast | nudge
+  subject    VARCHAR(160)  NOT NULL,
+  heading    VARCHAR(160)  NOT NULL,
+  body       TEXT          NOT NULL,
+  button     VARCHAR(60)   NOT NULL DEFAULT '',
+  url        VARCHAR(300)  NOT NULL DEFAULT '',
+  audience   VARCHAR(60)   NOT NULL DEFAULT '',
+  created_by INT UNSIGNED  NULL,
+  created_at BIGINT        NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mail_queue (
+  id           INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  broadcast_id INT UNSIGNED  NOT NULL,
+  user_id      INT UNSIGNED  NOT NULL,
+  claimed_at   BIGINT        NULL,
+  sent_at      BIGINT        NULL,
+  error        VARCHAR(200)  NOT NULL DEFAULT '',
+  PRIMARY KEY (id),
+  KEY idx_mail_queue_todo (sent_at, claimed_at),
+  KEY idx_mail_queue_broadcast (broadcast_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Areas people pick as their location: city + locality ('' = the city itself)

@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import { state, setMe } from '../state.js';
 import { $, esc, icon, avatar, money, fmtMin, fmtDate, openModal, confirmModal, toast, busy, pageBand, needLogin, navigate, cat } from '../ui.js';
 import { squareJpeg } from './edit-profile.js';
+import { activity, emails } from './admin-engage.js';
 
 const fmtPhone = (p) => String(p || '').replace(/^\+91(\d{5})(\d{5})$/, '+91 $1 $2');
 const STATUS = { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
@@ -14,20 +15,20 @@ export async function adminPage(el, { params }) {
       <h3>This page is for site admins</h3><a class="btn btn-primary" href="/">Go home</a></div></div>`;
     return;
   }
-  const tab = ['overview', 'approvals', 'people', 'bookings', 'societies', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tab = ['overview', 'approvals', 'people', 'activity', 'emails', 'bookings', 'societies', 'practices', 'areas', 'samples'].includes(params.get('tab')) ? params.get('tab') : 'overview';
   const { users: waiting } = await api('/admin/approvals');
   el.innerHTML = `
     ${pageBand('Admin', 'Site <em>admin</em>', 'Everything on BookMyHour.in at a glance.')}
     <div class="container">
       <div class="seg admin-tabs" role="tablist">
-        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['bookings', 'Bookings'], ['societies', 'Societies'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
+        ${[['overview', 'Overview'], ['approvals', 'Approvals'], ['people', 'People'], ['activity', 'Activity'], ['emails', 'Emails'], ['bookings', 'Bookings'], ['societies', 'Societies'], ['practices', 'Practices'], ['areas', 'Areas'], ['samples', 'Sample practitioners']]
           .map(([k, l]) => `<button role="tab" data-tab="${k}" class="${k === tab ? 'active' : ''}" aria-selected="${k === tab}">${l}${k === 'approvals' && waiting.length ? `<span class="count" aria-label="${waiting.length} waiting">${waiting.length}</span>` : ''}</button>`).join('')}
       </div>
       <div id="admin-body" class="admin-body"></div>
     </div>`;
   el.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => navigate(`/admin?tab=${b.dataset.tab}`, { replace: true })));
   const body = $('#admin-body', el);
-  await ({ overview, approvals, people, bookings, societies, practices, areas, samples })[tab](body);
+  await ({ overview, approvals, people, activity, emails, bookings, societies, practices, areas, samples })[tab](body);
 }
 
 // ---------------------------------------------------------------- overview

@@ -62,6 +62,7 @@ export async function profile(el, { match, params, signal }) {
                ${isPro ? `<a class="btn btn-primary" href="#book" id="jump-book">${icon('calendar', 18)} Book a session</a>` : ''}`}
         </div>
       </div>
+      <div id="with-me"></div>
       <div class="statstrip">
         ${isPro ? `
           <div class="hl"><b>${m.review_count ? Number(m.rating).toFixed(1) : '–'}</b><span>Rating</span></div>
@@ -144,8 +145,17 @@ export async function profile(el, { match, params, signal }) {
                 <ul class="series-dates" id="series-dates" aria-live="polite"></ul>
               </div>
             </div>
-            <label class="field"><span>Note for ${first} <small>(optional)</small></span>
-              <textarea id="note" maxlength="500" placeholder="First time? Any injuries? Anything they should know." style="min-height:80px"></textarea></label>
+            <div class="book-about">
+              <p class="label">Help ${first} prepare <small>(optional, only ${first} sees this)</small></p>
+              <label class="field"><span>What would you like from this session?</span>
+                <textarea id="bk-goal" maxlength="300" rows="2" placeholder="e.g. Prepare for a product manager interview, ease back pain, start from zero"></textarea></label>
+              <label class="field"><span>A little about you</span>
+                <textarea id="bk-about" maxlength="300" rows="2" placeholder="e.g. 6 years in marketing, beginner at yoga, Class 10 student"></textarea></label>
+              <label class="field"><span>LinkedIn profile</span>
+                <input class="input" id="bk-linkedin" type="url" inputmode="url" maxlength="200" placeholder="linkedin.com/in/your-name"></label>
+              <label class="field"><span>Anything else?</span>
+                <textarea id="note" maxlength="500" placeholder="First time? Any injuries? Anything they should know." style="min-height:64px"></textarea></label>
+            </div>
             <div class="summary" id="summary" hidden></div>
             <button class="btn btn-primary btn-lg btn-block" id="book-btn" disabled>Choose a time</button>
             <p class="muted small" style="text-align:center;margin:.8rem 0 0">No payment now. ${first} confirms your request and you can sort out the details in chat.</p>
@@ -170,6 +180,7 @@ export async function profile(el, { match, params, signal }) {
   </div>` : ''}`;
 
   $('#share-btn', el)?.addEventListener('click', () => sharePage(m, { mine: isMe }));
+  if (state.me && !isMe) bookedTogether($('#with-me', el), m);
   $('#poster-btn', el)?.addEventListener('click', () => openPosterMaker(m.id, { mine: true }));
   $('#msg-btn', el)?.addEventListener('click', () => requireLogin(() => { navigate(`/messages/${m.id}`); }));
   $('#jump-book', el)?.addEventListener('click', (e) => { e.preventDefault(); $('#book', el).scrollIntoView({ behavior: 'smooth', block: 'start' }); });
@@ -213,6 +224,7 @@ function setupBooking(el, m, params) {
       <small>${label}</small><b>${dateObj(d).getDate()}</b><small>${fmtDate(d, { month: 'short' })}</small></button>`;
   }).join('');
 
+  try { $('#bk-about', el).value = localStorage.getItem('bmh-book-about') || ''; $('#bk-linkedin', el).value = localStorage.getItem('bmh-book-linkedin') || ''; } catch { /* private mode */ }
   const slotsEl = $('#slots', el);
   const modeWrap = $('#mode-wrap', el);
   const btn = $('#book-btn', el);
@@ -326,7 +338,9 @@ function setupBooking(el, m, params) {
     if (me.id === m.id) return toast("You can't book yourself");
     busy(btn, true, 'Sending request');
     try {
-      const { booking, series } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value, repeat: sel.repeat, count: sel.count } });
+      const { booking, series } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value, goal: $('#bk-goal', el).value, about: $('#bk-about', el).value, linkedin: $('#bk-linkedin', el).value, repeat: sel.repeat, count: sel.count } });
+      // Remember "about you" and LinkedIn for next time
+      try { localStorage.setItem('bmh-book-about', $('#bk-about', el).value); localStorage.setItem('bmh-book-linkedin', $('#bk-linkedin', el).value); } catch { /* private mode */ }
       const s = skill();
       const modal = openModal(`<div class="success">
         <span class="tick">${icon('check', 40)}</span>
@@ -343,6 +357,7 @@ function setupBooking(el, m, params) {
       modal.el.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => modal.close()));
       $('#ok-cal', modal.el).addEventListener('click', () => { modal.close(); addToCalendar(booking); });
       $('#note', el).value = '';
+      $('#bk-goal', el).value = '';
       busy(btn, false);
       loadSlots();
     } catch (err) {
@@ -359,4 +374,37 @@ function setupBooking(el, m, params) {
   }
   const firstOpen = days.find((d) => workDays.has(dateObj(d).getDay()));
   if (firstOpen) pickDate(firstOpen); else loadSlots();
+}
+
+// ---------- "You've booked Arjun before" ----------
+const STATUS_TEXT = { pending: 'Awaiting reply', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' };
+const statusOf = (b) => (b.status === 'confirmed' && b.past ? ['done', 'Completed'] : b.status === 'pending' && b.past ? ['cancelled', 'Expired'] : [b.status, STATUS_TEXT[b.status] || b.status]);
+
+/** On someone's page: your sessions with them (either way round), and their details on a click. */
+async function bookedTogether(box, m) {
+  let data;
+  try { data = await api('/bookings'); } catch { return; }
+  const mine = data.asClient.filter((b) => b.provider_id === m.id).map((b) => ({ ...b, role: 'you booked' }));
+  const theirs = data.asProvider.filter((b) => b.client_id === m.id).map((b) => ({ ...b, role: 'they booked you' }));
+  const list = [...mine, ...theirs].sort((a, b) => (b.date + String(b.start_min).padStart(4, '0')).localeCompare(a.date + String(a.start_min).padStart(4, '0')));
+  if (!list.length || !document.body.contains(box)) return;
+  const first = esc(m.name.split(' ')[0]);
+  const next = list.filter((b) => !b.past && ['pending', 'confirmed'].includes(b.status)).at(-1);
+  const last = list.find((b) => b.past && b.status === 'confirmed');
+  const who = mine.length && theirs.length ? `You and ${first} have booked each other` : mine.length ? `You've booked ${first}` : `${first} has booked you`;
+  box.innerHTML = `<button type="button" class="with-me">${icon('calendar', 18)}<span><b>${who} ${list.length} time${list.length === 1 ? '' : 's'}</b>
+    <small>${next ? `Next: ${esc(fmtWhen(next.date, next.start_min, { weekday: 'short', day: 'numeric', month: 'short' }))}` : last ? `Last session: ${esc(fmtWhen(last.date, last.start_min, { weekday: 'short', day: 'numeric', month: 'short' }))}` : 'See the details'}</small></span>${icon('arrowRight', 16)}</button>`;
+  box.querySelector('button').addEventListener('click', () => {
+    const mm = openModal(`<h2>Your sessions with ${esc(m.name)}</h2>
+      <p class="muted">${list.length} booking${list.length === 1 ? '' : 's'}, newest first.</p>
+      <ul class="with-list">${list.map((b) => {
+        const [cls, label] = statusOf(b);
+        return `<li><div class="with-when"><b>${esc(fmtWhen(b.date, b.start_min, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</b>
+          <small>${esc(b.skill_title)} · ${b.end_min - b.start_min} min · ${b.mode === 'online' ? 'Online' : 'In person'} · ${money(b.price)}</small>
+          <small class="muted">${b.role === 'you booked' ? 'You booked' : `${first} booked you`}${b.created_at ? ` on ${esc(new Date(b.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}${b.note ? ` · “${esc(b.note)}”` : ''}${b.my_rating ? ` · you rated ${b.my_rating}★` : ''}</small></div>
+          <span class="status ${cls}">${label}</span></li>`;
+      }).join('')}</ul>
+      <a class="btn btn-block" href="/bookings${theirs.length && !mine.length ? '?tab=requests' : '?tab=mine'}">${icon('calendar', 18)} Open my bookings</a>`, { sheet: true });
+    mm.el.querySelector('a').addEventListener('click', () => mm.close());
+  });
 }

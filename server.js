@@ -25,6 +25,7 @@ import { checkHandle, handleProblem, suggestFromName } from './handles.js';
 import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { ensureAreas, findAreas, rememberAreas, listCities, addArea, STATES } from './areas.js';
 import { registerSocieties, viewerOf, visibleTo, canSee } from './societies.js';
+import { registerEngage } from './engage.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect, mailLog, readMailLog } from './mailer.js';
@@ -96,12 +97,14 @@ function int(v, min, max, label) {
 }
 const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 1) fail(404, 'Not found'); return n; };
 
+let touchSeen = () => {}; // notes when someone last used the site (set up in engage.js)
 async function auth(req, res, next) {
   const id = req.session.userId;
   if (!id || !await one("SELECT id FROM users WHERE id = ? AND approval NOT IN ('rejected', 'hidden')", id)) {
     return res.status(401).json({ error: 'Please log in first' });
   }
   req.uid = id;
+  touchSeen(id);
   next();
 }
 
@@ -350,7 +353,23 @@ function notifyCommitteeApproved(u, s, byName) {
 }
 
 // Site owner alert for every booking request: who asked whom, for which session and when.
-function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, howOften }) {
+/** "linkedin.com/in/priya" (any common form) → "https://www.linkedin.com/in/priya"; '' if empty. */
+function linkedinUrl(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  const m = /^(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/(in|pub|company)\/([A-Za-z0-9\-_%.]{2,100})\/?(?:[?#].*)?$/i.exec(s);
+  if (!m) fail(400, 'That doesn\'t look like a LinkedIn profile link. It should look like linkedin.com/in/your-name');
+  return `https://www.linkedin.com/${m[1].toLowerCase()}/${m[2]}`;
+}
+/** The member's answers for the host, as lines of text. */
+const aboutLines = ({ goal, about, linkedin, note }) => [
+  ...(goal ? [`What they'd like: ${goal}`] : []),
+  ...(about ? [`About them: ${about}`] : []),
+  ...(linkedin ? [`LinkedIn: ${linkedin}`] : []),
+  ...(note ? [`Note: “${note}”`] : []),
+];
+
+function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, howOften, goal, about, linkedin }) {
   if (!alertEmails().length) {
     mailLog(`SKIPPED  booking alert (${skill.title}): no admin alert address set`);
     return;
@@ -370,7 +389,7 @@ function notifyBookingRequest({ ids, clientId, skill, date, start, mode, note, h
           `Practitioner: ${p.name} (${p.email}${tel(p)})${p.is_demo ? ' · sample account' : ''}`,
           `Session: ${skill.title} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${Number(skill.price).toLocaleString('en-IN')}${ids.length > 1 ? ' each' : ''}`,
           `When: ${howOften}${ids.length > 1 ? ` (${ids.length} sessions)` : ''}`,
-          ...(note ? [`Note: “${note}”`] : []),
+          ...aboutLines({ goal, about, linkedin, note }),
           '',
           `Status: waiting for ${p.name} to accept. They have been emailed too.`,
         ].join('\n'),
@@ -597,6 +616,7 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.get('/api/auth/me', async (req, res) => {
   const id = req.session.userId;
+  if (id) touchSeen(id);
   const user = id ? await getMe(id) : null;
   if (user && req.session.adminId) user.acting_as = true; // an admin is viewing the site as this person
   res.json({ user, counts: user ? await counts(id) : { unread: 0, pending: 0 } });
@@ -1050,7 +1070,8 @@ function bookingChanged(idOrIds) {
         ...layout({
           heading, button, url: `${APP_URL}/bookings`,
           intro: `${intro} ${b.skill_title}: ${invite.when} (India time), ${MODE_LABEL[b.mode].toLowerCase()}.${
-            localWhen(b.date, b.start_min, b[`${role}_tz`]) ? ` In your time zone that's ${localWhen(b.date, b.start_min, b[`${role}_tz`])}${list.length > 1 ? ' for the first one' : ''}.` : ''}`,
+            localWhen(b.date, b.start_min, b[`${role}_tz`]) ? ` In your time zone that's ${localWhen(b.date, b.start_min, b[`${role}_tz`])}${list.length > 1 ? ' for the first one' : ''}.` : ''}${
+            role === 'provider' && b.status === 'pending' && aboutLines(b).length ? `\n\nFrom ${b.client_name}:\n${aboutLines(b).join('\n')}` : ''}`,
           outro: 'The calendar invite attached to this email keeps your calendar up to date.',
         }),
       }).catch(mailError);
@@ -1107,6 +1128,10 @@ app.post('/api/bookings', auth, async (req, res) => {
     if (mode !== 'online' && mode !== 'in_person') fail(400, 'Please choose online or in person');
   }
   const note = text(b.note, 500, { label: 'Note' });
+  // For the host: what they'd like from it, a little about them, and (if they want) their LinkedIn
+  const goal = text(b.goal, 300, { label: 'What you would like from the session' });
+  const about = text(b.about, 300, { label: 'About you' });
+  const linkedin = linkedinUrl(b.linkedin);
   const end = start + skill.duration;
   const repeat = REPEAT_STEP[b.repeat] ? String(b.repeat) : 'once';
 
@@ -1129,9 +1154,9 @@ app.post('/api/bookings', auth, async (req, res) => {
         missed.push(d);
         continue;
       }
-      const r = await q.run(`INSERT INTO bookings (skill_id, provider_id, client_id, date, start_min, end_min, mode, price, note, series_id, series_rule)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        skill.id, skill.user_id, req.uid, d, start, end, mode, skill.price, note, seriesId, seriesId ? repeat : null);
+      const r = await q.run(`INSERT INTO bookings (skill_id, provider_id, client_id, date, start_min, end_min, mode, price, note, series_id, series_rule, goal, about, linkedin)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        skill.id, skill.user_id, req.uid, d, start, end, mode, skill.price, note, seriesId, seriesId ? repeat : null, goal, about, linkedin);
       made.push(r.insertId);
     }
     return { ids: made, skipped: [...dates.filter((x) => !x.free).map((x) => x.date), ...missed] };
@@ -1142,10 +1167,10 @@ app.post('/api/bookings', auth, async (req, res) => {
     : `${fmtDate(date)} at ${fmtMin(start)}`;
   await sendMessage(req.uid, skill.user_id,
     `Booking request: ${skill.title}\n${howOften} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${skill.price.toLocaleString('en-IN')}${seriesId ? ' each' : ''}` +
-    (note ? `\n“${note}”` : ''), 'booking');
+    aboutLines({ goal, about, linkedin, note }).map((l) => `\n${l}`).join(''), 'booking');
   io.to(`u${skill.user_id}`).emit('booking', { id: ids[0], type: 'new' });
   bookingChanged(ids); // one email (with every date in the calendar invite) for the whole series
-  notifyBookingRequest({ ids, clientId: req.uid, skill, date, start, mode, note, howOften });
+  notifyBookingRequest({ ids, clientId: req.uid, skill, date, start, mode, note, howOften, goal, about, linkedin });
 
   const booking = await bookingForCal(ids[0]);
   res.status(201).json({
@@ -1231,14 +1256,14 @@ async function askForReviews() {
   const today = todayStr();
   const due = await all(`
     SELECT b.id, b.date, b.start_min, b.end_min, s.title, p.name AS provider_name, p.is_demo AS provider_demo,
-           c.name AS client_name, c.email AS client_email, c.approval AS client_approval
+           c.name AS client_name, c.email AS client_email, c.approval AS client_approval, c.email_opt_out AS client_opt_out
     FROM bookings b JOIN skills s ON s.id = b.skill_id JOIN users p ON p.id = b.provider_id JOIN users c ON c.id = b.client_id
     WHERE b.status = 'confirmed' AND b.review_asked = 0 AND b.date >= ? AND b.date <= ?
       AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.booking_id = b.id)`, addDays(today, -3), today);
   for (const b of due) {
     if (!isPast(b.date, b.end_min + REVIEW_ASK_AFTER_MIN)) continue;
     if (!(await run('UPDATE bookings SET review_asked = 1 WHERE id = ? AND review_asked = 0', b.id)).changes) continue;
-    if (Number(b.provider_demo) || b.client_approval !== 'approved') continue; // sample sessions, switched-off members
+    if (Number(b.provider_demo) || b.client_approval !== 'approved' || Number(b.client_opt_out)) continue; // sample sessions, switched-off or unsubscribed members
     const first = b.provider_name.split(' ')[0];
     sendMail({
       to: b.client_email,
@@ -1375,6 +1400,10 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
+const engageHelpers = { fail, text, int, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, SUPERADMIN_EMAIL, SECRET, alertEmails };
+registerEngage(app, engageHelpers);
+touchSeen = engageHelpers.touch;
+
 registerSocieties(app, { fail, text, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, limited, formatPhone, notifyCommitteeApproved, alertEmails, mailLog });
 
 registerAdmin(app, {
