@@ -146,14 +146,14 @@ export async function profile(el, { match, params, signal }) {
               </div>
             </div>
             <div class="book-about">
-              <p class="label">Help ${first} prepare <small>(optional, only ${first} sees this)</small></p>
-              <label class="field"><span>What would you like from this session?</span>
-                <textarea id="bk-goal" maxlength="300" rows="2" placeholder="e.g. Prepare for a product manager interview, ease back pain, start from zero"></textarea></label>
-              <label class="field"><span>A little about you</span>
-                <textarea id="bk-about" maxlength="300" rows="2" placeholder="e.g. 6 years in marketing, beginner at yoga, Class 10 student"></textarea></label>
-              <label class="field"><span>LinkedIn profile</span>
+              <p class="label">Help ${first} prepare <small>(only ${first} sees this)</small></p>
+              <label class="field"><span>What would you like from this session? <small class="req">Required</small></span>
+                <textarea id="bk-goal" maxlength="300" rows="2" required aria-required="true" placeholder="e.g. Prepare for a product manager interview, ease back pain, start from zero"></textarea></label>
+              <label class="field"><span>A little about you <small class="req">Required</small></span>
+                <textarea id="bk-about" maxlength="300" rows="2" required aria-required="true" placeholder="e.g. 6 years in marketing, beginner at yoga, Class 10 student"></textarea></label>
+              <label class="field"><span>LinkedIn profile <small>(optional)</small></span>
                 <input class="input" id="bk-linkedin" type="url" inputmode="url" maxlength="200" placeholder="linkedin.com/in/your-name"></label>
-              <label class="field"><span>Anything else?</span>
+              <label class="field"><span>Anything else? <small>(optional)</small></span>
                 <textarea id="note" maxlength="500" placeholder="First time? Any injuries? Anything they should know." style="min-height:64px"></textarea></label>
             </div>
             <div class="summary" id="summary" hidden></div>
@@ -336,6 +336,18 @@ function setupBooking(el, m, params) {
 
   btn.addEventListener('click', () => requireLogin(async (me) => {
     if (me.id === m.id) return toast("You can't book yourself");
+    // The two questions for the host are required: point at the first empty one
+    for (const [id, msg] of [['#bk-goal', `Please tell ${m.name.split(' ')[0]} what you would like from this session`], ['#bk-about', 'Please write a line about yourself']]) {
+      const box = $(id, el);
+      box.classList.remove('invalid');
+      if (box.value.trim().length < 5) {
+        box.classList.add('invalid');
+        box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        box.focus({ preventScroll: true });
+        box.addEventListener('input', () => box.classList.remove('invalid'), { once: true });
+        return toast(msg, 'bad');
+      }
+    }
     busy(btn, true, 'Sending request');
     try {
       const { booking, series } = await api('/bookings', { method: 'POST', body: { skillId: sel.skillId, date: sel.date, start: sel.start, mode: sel.mode, note: $('#note', el).value, goal: $('#bk-goal', el).value, about: $('#bk-about', el).value, linkedin: $('#bk-linkedin', el).value, repeat: sel.repeat, count: sel.count } });

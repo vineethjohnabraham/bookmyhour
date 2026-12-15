@@ -1131,6 +1131,9 @@ app.post('/api/bookings', auth, async (req, res) => {
   // For the host: what they'd like from it, a little about them, and (if they want) their LinkedIn
   const goal = text(b.goal, 300, { label: 'What you would like from the session' });
   const about = text(b.about, 300, { label: 'About you' });
+  // Both are required, so the host knows who is coming and why
+  if (goal.length < 5) fail(400, `Please tell ${(await one('SELECT name FROM users WHERE id = ?', skill.user_id))?.name.split(' ')[0] || 'them'} what you would like from this session`);
+  if (about.length < 5) fail(400, 'Please write a line about yourself (your work, level or experience)');
   const linkedin = linkedinUrl(b.linkedin);
   const end = start + skill.duration;
   const repeat = REPEAT_STEP[b.repeat] ? String(b.repeat) : 'once';

@@ -10,7 +10,7 @@
 export const FEATURES = [
   { id: 'booking-details', date: '2026-12-13', for: 'all', url: '/explore',
     title: 'Help your host prepare',
-    text: 'When you book, you can now share what you would like from the session, a little about yourself and your LinkedIn profile, so your host comes ready.' },
+    text: 'When you book, you now tell your host what you would like from the session and a little about yourself (and can add your LinkedIn profile), so they come ready.' },
   { id: 'booked-before', date: '2026-12-13', for: 'members', url: '/explore',
     title: 'Your history with each person',
     text: 'Open the profile of someone you have booked to see every session you have had with them: when, what, and how it went.' },
