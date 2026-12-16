@@ -36,8 +36,10 @@ function vevent(b, viewerId, appUrl, { organizerEmail } = {}) {
   const other = isProvider ? b.client_name : b.provider_name;
   const status = b.status === 'confirmed' ? 'CONFIRMED' : b.status === 'pending' ? 'TENTATIVE' : 'CANCELLED';
   const title = `${b.status === 'pending' ? '[Request] ' : ''}${b.skill_title} with ${other}`;
-  const where = b.mode === 'online' ? 'Online' : [b.provider_locality, b.provider_city].filter(Boolean).join(', ') || 'In person';
+  const meet = b.mode === 'online' && b.meet_url && status !== 'CANCELLED' ? b.meet_url : '';
+  const where = meet || (b.mode === 'online' ? 'Online' : [b.provider_locality, b.provider_city].filter(Boolean).join(', ') || 'In person');
   const desc = [
+    meet ? `Join on Google Meet: ${meet}` : '',
     `${b.skill_title} · ${MODE_TEXT[b.mode] || b.mode} · ₹${Number(b.price).toLocaleString('en-IN')}`,
     isProvider ? `Client: ${b.client_name}` : `With: ${b.provider_name}`,
     b.status === 'pending' ? 'Waiting for the practitioner to accept.' : '',
@@ -56,7 +58,8 @@ function vevent(b, viewerId, appUrl, { organizerEmail } = {}) {
     `SUMMARY:${icsText(title)}`,
     `DESCRIPTION:${icsText(desc)}`,
     `LOCATION:${icsText(where)}`,
-    `URL:${appUrl}/bookings`,
+    `URL:${meet || `${appUrl}/bookings`}`,
+    ...(meet ? [`X-GOOGLE-CONFERENCE:${meet}`] : []),
     `TRANSP:${status === 'CANCELLED' ? 'TRANSPARENT' : 'OPAQUE'}`,
   ];
   if (organizerEmail) {
@@ -105,8 +108,8 @@ export function calLinks(b, viewerId, appUrl) {
     action: 'TEMPLATE',
     text: `${b.skill_title} with ${other}`,
     dates: `${icsDate(start)}/${icsDate(end)}`,
-    details: `Booked on BookMyHour.in\n${appUrl}/bookings`,
-    location: b.mode === 'online' ? 'Online' : [b.provider_locality, b.provider_city].filter(Boolean).join(', '),
+    details: `${b.meet_url ? `Join on Google Meet: ${b.meet_url}\n` : ''}Booked on BookMyHour.in\n${appUrl}/bookings`,
+    location: b.mode === 'online' ? (b.meet_url || 'Online') : [b.provider_locality, b.provider_city].filter(Boolean).join(', '),
   });
   return { start: start.toISOString(), end: end.toISOString(), google: `https://calendar.google.com/calendar/render?${p}` };
 }

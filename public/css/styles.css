@@ -1162,3 +1162,4 @@ svg.ic { flex-shrink: 0; }
 .wn-title { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .book-about .req { color: var(--bad); font-weight: 600; font-size: .75rem; margin-left: .25rem; }
 .book-about textarea.invalid { border-color: var(--bad); box-shadow: 0 0 0 3px rgba(229,72,77,.15); }
+.meet-steps { margin: .4rem 0 0; padding-left: 1.2rem; } .meet-steps li { margin-bottom: .35rem; } .meet-steps code { word-break: break-all; }

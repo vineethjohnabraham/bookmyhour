@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { one, all, run, tx, uploadDir, dialect, NO_PHONE } from "./db.js";
 import { CITIES, MODES, DURATIONS } from './constants.js';
 import { ensureBuiltins, listCategories, categoryIds, getOrCreateCategory, suggestCategories, findCategory } from './categories.js';
-import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast } from './time.js';
+import { todayStr, nowMin, addDays, weekdayOf, isValidDate, fmtMin, fmtDate, isPast, atMin } from './time.js';
 import { seedIfEmpty, demoEnabled } from './seed.js';
 import { PRIVACY_HTML, TERMS_HTML, ABOUT_HTML } from './public/js/legal-content.js';
 import { registerAdmin } from './admin.js';
@@ -26,6 +26,7 @@ import { searchPlaces, verifyPlace, setPlacesSecret } from './places.js';
 import { ensureAreas, findAreas, rememberAreas, listCities, addArea, STATES } from './areas.js';
 import { registerSocieties, viewerOf, visibleTo, canSee } from './societies.js';
 import { registerEngage } from './engage.js';
+import { registerMeet, setMeetSecret, createMeet, deleteMeet, meetStatus } from './meet.js';
 import { parseLandingPath, landingData, landingPath, allLandingPages, practiceInfo } from './seo.js';
 import { DbStore, sessionSecret } from './session-store.js';
 import { sendMail, layout, smtpEnabled, readOutbox, escHtml, fromAddress, setRecipientRedirect, mailLog, readMailLog } from './mailer.js';
@@ -52,6 +53,7 @@ const io = new Server(server);
 
 const SECRET = sessionSecret();
 setPlacesSecret(SECRET);
+setMeetSecret(SECRET);
 const sessionMw = session({
   name: 'bmh.sid',
   secret: SECRET,
@@ -353,6 +355,42 @@ function notifyCommitteeApproved(u, s, byName) {
 }
 
 // Site owner alert for every booking request: who asked whom, for which session and when.
+// ---------- Google Meet for online bookings ----------
+/** Give each online booking its own Google Meet (if an admin connected Google). Returns the first link, or ''. */
+async function addMeets(ids) {
+  try {
+    if (!(await meetStatus()).connected) return '';
+    const made = await Promise.race([
+      Promise.allSettled(ids.map(async (id) => {
+        const b = await bookingForCal(id);
+        const m = await createMeet({
+          summary: `${b.skill_title}: ${b.client_name} with ${b.provider_name}`,
+          description: `Booked on BookMyHour.in\n${APP_URL}/bookings`,
+          start: atMin(b.date, b.start_min), end: atMin(b.date, b.end_min),
+          attendees: [b.provider_email, b.client_email],
+        });
+        await run('UPDATE bookings SET meet_url = ?, meet_event_id = ? WHERE id = ?', m.url, m.eventId, id);
+        return m.url;
+      })),
+      new Promise((ok) => setTimeout(() => ok([]), 12000)), // don't hold the booking up if Google is slow
+    ]);
+    for (const r of made) if (r.status === 'rejected') console.error('Google Meet:', r.reason?.message || r.reason);
+    return made.find((r) => r.status === 'fulfilled')?.value || '';
+  } catch (e) {
+    console.error('Google Meet:', e.message);
+    return '';
+  }
+}
+/** Cancelled or declined: remove their Meets from Google Calendar. */
+function removeMeets(bookings) {
+  for (const b of bookings) {
+    if (!b.meet_event_id) continue;
+    deleteMeet(b.meet_event_id)
+      .then(() => run("UPDATE bookings SET meet_event_id = '' WHERE id = ?", b.id))
+      .catch((e) => console.error('Google Meet remove:', e.message));
+  }
+}
+
 /** "linkedin.com/in/priya" (any common form) → "https://www.linkedin.com/in/priya"; '' if empty. */
 function linkedinUrl(v) {
   const s = String(v ?? '').trim();
@@ -1022,7 +1060,7 @@ app.put('/api/me/availability', auth, async (req, res) => {
 const MODE_LABEL = { online: 'Online', in_person: 'In person' };
 
 const shapeBooking = (b, viewerId) => {
-  const { provider_email, client_email, provider_tz, client_tz, ...rest } = b; // never send other people's email addresses or zones
+  const { provider_email, client_email, provider_tz, client_tz, meet_event_id, ...rest } = b; // never send other people's email addresses or zones
   return { ...rest, past: isPast(b.date, b.end_min), cal: calLinks(b, viewerId, APP_URL) };
 };
 
@@ -1071,6 +1109,7 @@ function bookingChanged(idOrIds) {
           heading, button, url: `${APP_URL}/bookings`,
           intro: `${intro} ${b.skill_title}: ${invite.when} (India time), ${MODE_LABEL[b.mode].toLowerCase()}.${
             localWhen(b.date, b.start_min, b[`${role}_tz`]) ? ` In your time zone that's ${localWhen(b.date, b.start_min, b[`${role}_tz`])}${list.length > 1 ? ' for the first one' : ''}.` : ''}${
+            b.meet_url && ['pending', 'confirmed'].includes(b.status) ? `\n\nJoin on Google Meet: ${b.meet_url}${list.length > 1 ? ' (first session; each session has its own link in Bookings and in the calendar invite)' : ''}` : ''}${
             role === 'provider' && b.status === 'pending' && aboutLines(b).length ? `\n\nFrom ${b.client_name}:\n${aboutLines(b).join('\n')}` : ''}`,
           outro: 'The calendar invite attached to this email keeps your calendar up to date.',
         }),
@@ -1165,11 +1204,13 @@ app.post('/api/bookings', auth, async (req, res) => {
     return { ids: made, skipped: [...dates.filter((x) => !x.free).map((x) => x.date), ...missed] };
   });
 
+  const meetUrl = mode === 'online' ? await addMeets(ids) : '';
   const howOften = seriesId
     ? `${REPEAT_LABEL[repeat]} × ${ids.length}, from ${fmtDate(date)} at ${fmtMin(start)}`
     : `${fmtDate(date)} at ${fmtMin(start)}`;
   await sendMessage(req.uid, skill.user_id,
     `Booking request: ${skill.title}\n${howOften} · ${skill.duration} min · ${MODE_LABEL[mode]} · ₹${skill.price.toLocaleString('en-IN')}${seriesId ? ' each' : ''}` +
+    (meetUrl ? `\nGoogle Meet: ${meetUrl}${seriesId ? ' (first session; each has its own link in Bookings)' : ''}` : '') +
     aboutLines({ goal, about, linkedin, note }).map((l) => `\n${l}`).join(''), 'booking');
   io.to(`u${skill.user_id}`).emit('booking', { id: ids[0], type: 'new' });
   bookingChanged(ids); // one email (with every date in the calendar invite) for the whole series
@@ -1229,13 +1270,14 @@ app.post('/api/bookings/:id/status', auth, async (req, res) => {
     ? `${changed.length} sessions (${REPEAT_LABEL[bk.series_rule] || 'repeating'}) from ${fmtDate(first.date)} at ${fmtMin(first.start_min)}`
     : `${fmtDate(first.date)} at ${fmtMin(first.start_min)}`;
   const msg = {
-    confirmed: `Booking confirmed: ${bk.title}, ${when}. See you then!`,
+    confirmed: `Booking confirmed: ${bk.title}, ${when}. See you then!${first.meet_url ? ` Join on Google Meet: ${first.meet_url}` : ''}`,
     declined: `Booking declined: ${bk.title}, ${when}. Feel free to pick another time.`,
     cancelled: `Booking cancelled: ${bk.title}, ${when}.`,
   }[status];
   await sendMessage(req.uid, other, msg, 'booking');
   for (const c of changed) io.to(`u${other}`).to(`u${req.uid}`).emit('booking', { id: c.id, type: status });
   bookingChanged(changed.map((c) => c.id));
+  if (status !== 'confirmed') removeMeets(changed);
   res.json({ ok: true, changed: changed.length });
 });
 
@@ -1403,6 +1445,7 @@ if (DEV_MAIL) {
 }
 
 // ---------- admin ----------
+registerMeet(app, { fail, getMe, auth, APP_URL });
 const engageHelpers = { fail, text, int, idParam, getMe, auth, sendMail, layout, APP_URL, mailError, SUPERADMIN_EMAIL, SECRET, alertEmails };
 registerEngage(app, engageHelpers);
 touchSeen = engageHelpers.touch;

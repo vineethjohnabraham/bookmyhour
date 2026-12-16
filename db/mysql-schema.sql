@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   goal        VARCHAR(300) NOT NULL DEFAULT '',      -- what the member would like from it (for the host)
   about       VARCHAR(300) NOT NULL DEFAULT '',      -- a little about the member (for the host)
   linkedin    VARCHAR(200) NOT NULL DEFAULT '',      -- their LinkedIn profile, if they shared it
+  meet_url    VARCHAR(200) NOT NULL DEFAULT '',      -- Google Meet link (online sessions)
+  meet_event_id VARCHAR(160) NOT NULL DEFAULT '',    -- its Google Calendar event, to remove it if cancelled
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_bookings_prov (provider_id, date),
