@@ -65,14 +65,11 @@ async function overview(body) {
         </div>
       </div>`).join('')}</div>
       <p class="small"><a class="more-link" href="/admin?tab=bookings">See all bookings</a></p>` : '<p class="muted">No booking requests yet.</p>'}
-    <h2 class="a-h">Google Meet</h2>
-    <div id="a-meet" class="panel a-mail"><p class="muted">Loading…</p></div>
     <h2 class="a-h">Email check</h2>
     <div id="a-mail" class="panel a-mail"><p class="muted">Loading…</p></div>
     ${s.topLocalities.length ? `<h2 class="a-h">Top localities</h2>
       <div class="a-bars">${s.topLocalities.map((l) => `<div><span>${esc(l.locality)}</span><i style="--w:${Math.round((Number(l.n) / Number(s.topLocalities[0].n)) * 100)}%"></i><b>${l.n}</b></div>`).join('')}</div>` : ''}`;
   mailCheck($('#a-mail', body)).catch((e) => { $('#a-mail', body).innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; });
-  meetPanel($('#a-meet', body)).catch((e) => { $('#a-meet', body).innerHTML = `<p class="bad-text">${esc(e.message)}</p>`; });
 }
 
 // ---------------------------------------------------------------- email check
@@ -623,49 +620,5 @@ async function samples(body) {
     const r = await api('/admin/demo', { method: 'DELETE' });
     toast(`Deleted ${r.deleted} sample accounts`);
     samples(body);
-  });
-}
-
-// ---------------------------------------------------------------- Google Meet
-/** Connect a Google account so online bookings get their own Google Meet link. */
-async function meetPanel(box) {
-  const g = await api('/admin/google');
-  const flash = new URLSearchParams(location.search).get('google');
-  const note = { connected: ['ok', 'Google is connected. New online bookings get a Google Meet link.'], failed: ['bad', "Couldn't connect to Google. Please try again."],
-    cancelled: ['bad', 'Connecting was cancelled.'], missing: ['bad', 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in cPanel first, then restart.'] }[flash];
-  if (flash) history.replaceState(null, '', '/admin');
-  box.innerHTML = `
-    ${note ? `<p class="${note[0] === 'ok' ? 'ok-text' : 'bad-text'}">${esc(note[1])}</p>` : ''}
-    ${!g.configured ? `
-      <p><b>Not set up yet.</b> Online bookings get a Google Meet link once you connect a Google account.</p>
-      <ol class="small meet-steps">
-        <li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, create a project and turn on the <b>Google Calendar API</b>.</li>
-        <li>Set up the <b>OAuth consent screen</b> (External, app name BookMyHour), then press <b>Publish app</b> so the connection doesn't expire after 7 days.</li>
-        <li>Create an <b>OAuth client ID</b> of type <b>Web application</b> with this redirect URI:<br><code>${esc(g.redirectUri)}</code></li>
-        <li>In cPanel › Setup Node.js App, add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>, then restart the app.</li>
-        <li>Come back here and press <b>Connect Google</b>.</li>
-      </ol>`
-    : g.connected ? `
-      <p class="ok-text">${icon('check', 16)} Connected as <b>${esc(g.email || 'your Google account')}</b>. Every new online booking gets its own Google Meet, on this account's calendar, with both people as guests.</p>
-      <div class="mail-actions">
-        <button class="btn btn-sm" id="meet-test">${icon('monitor', 16)} Create a test meeting</button>
-        <a class="btn btn-sm" href="/admin/google/connect" data-native>Reconnect</a>
-        <button class="btn btn-sm btn-danger" id="meet-off">Disconnect</button>
-      </div>
-      <p id="meet-out" class="small"></p>`
-    : `
-      <p>Ready to connect. Sign in with the Google account that should own the meetings (for example hello@bookmyhour.in on Google Workspace, or a Gmail account). Google may say the app isn't verified: choose <b>Advanced › Go to BookMyHour</b>, as it's your own app.</p>
-      <a class="btn btn-primary" href="/admin/google/connect" data-native>${icon('monitor', 18)} Connect Google</a>`}`;
-  $('#meet-test', box)?.addEventListener('click', async (e) => {
-    const b = e.currentTarget;
-    busy(b, true, 'Creating');
-    try { const m = await api('/admin/google/test', { method: 'POST' }); $('#meet-out', box).innerHTML = `Works: <a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.url)}</a> (a 15-minute test event an hour from now; you can delete it from the calendar)`; }
-    catch (err) { $('#meet-out', box).innerHTML = `<span class="bad-text">${esc(err.message)}</span>`; }
-    busy(b, false);
-  });
-  $('#meet-off', box)?.addEventListener('click', async () => {
-    if (!(await confirmModal('Disconnect Google?', 'New online bookings will no longer get a Google Meet link. Existing links keep working.', { okText: 'Disconnect', danger: true }))) return;
-    await api('/admin/google/disconnect', { method: 'POST' });
-    meetPanel(box);
   });
 }

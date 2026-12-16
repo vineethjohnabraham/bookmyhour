@@ -122,7 +122,6 @@ async function mysqlImpl() {
       if (!has.has('users.last_seen')) {
         await pool.query('ALTER TABLE users ADD COLUMN last_seen BIGINT NULL, ADD COLUMN nudged_at BIGINT NULL, ADD COLUMN email_opt_out TINYINT(1) NOT NULL DEFAULT 0');
       }
-      if (!has.has('bookings.meet_url')) await pool.query("ALTER TABLE bookings ADD COLUMN meet_url VARCHAR(200) NOT NULL DEFAULT '', ADD COLUMN meet_event_id VARCHAR(160) NOT NULL DEFAULT ''");
       if (!has.has('bookings.goal')) {
         await pool.query("ALTER TABLE bookings ADD COLUMN goal VARCHAR(300) NOT NULL DEFAULT '', ADD COLUMN about VARCHAR(300) NOT NULL DEFAULT '', ADD COLUMN linkedin VARCHAR(200) NOT NULL DEFAULT ''");
       }
@@ -223,7 +222,6 @@ async function sqliteImpl() {
       if (!cols('sessions').includes('user_id')) db.exec('ALTER TABLE sessions ADD COLUMN user_id INTEGER');
       if (!cols('broadcasts').includes('features')) db.exec("ALTER TABLE broadcasts ADD COLUMN features TEXT NOT NULL DEFAULT ''");
       if (!userCols.includes('last_seen')) db.exec('ALTER TABLE users ADD COLUMN last_seen INTEGER; ALTER TABLE users ADD COLUMN nudged_at INTEGER; ALTER TABLE users ADD COLUMN email_opt_out INTEGER NOT NULL DEFAULT 0;');
-      if (!cols('bookings').includes('meet_url')) db.exec("ALTER TABLE bookings ADD COLUMN meet_url TEXT NOT NULL DEFAULT ''; ALTER TABLE bookings ADD COLUMN meet_event_id TEXT NOT NULL DEFAULT '';");
       if (!cols('bookings').includes('goal')) db.exec("ALTER TABLE bookings ADD COLUMN goal TEXT NOT NULL DEFAULT ''; ALTER TABLE bookings ADD COLUMN about TEXT NOT NULL DEFAULT ''; ALTER TABLE bookings ADD COLUMN linkedin TEXT NOT NULL DEFAULT '';");
       if (!cols('bookings').includes('review_asked')) db.exec('ALTER TABLE bookings ADD COLUMN review_asked INTEGER NOT NULL DEFAULT 0');
       if (!cols('bookings').includes('series_id')) db.exec('ALTER TABLE bookings ADD COLUMN series_id TEXT; ALTER TABLE bookings ADD COLUMN series_rule TEXT;');
@@ -317,8 +315,6 @@ const SQLITE_SCHEMA = `
     goal        TEXT NOT NULL DEFAULT '',
     about       TEXT NOT NULL DEFAULT '',
     linkedin    TEXT NOT NULL DEFAULT '',
-    meet_url    TEXT NOT NULL DEFAULT '',
-    meet_event_id TEXT NOT NULL DEFAULT '',
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   );
   CREATE TABLE IF NOT EXISTS reviews (

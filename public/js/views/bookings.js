@@ -126,9 +126,6 @@ function fixture(b, tab, seriesList) {
       ? `<span class="rating">${icon('starFill', 15)} You rated ${b.my_rating}</span>`
       : `<button class="btn btn-sm btn-primary" data-review="${b.id}" data-name="${esc(other.name)}">${icon('star', 16)} Review</button>`);
   }
-  if (!b.past && ['pending', 'confirmed'].includes(b.status) && /^https:\/\/meet\.google\.com\//.test(b.meet_url || '')) {
-    actions.unshift(`<a class="btn btn-sm btn-primary" href="${esc(b.meet_url)}" target="_blank" rel="noopener noreferrer">${icon('monitor', 16)} Join Google Meet</a>`);
-  }
   if (!b.past && ['pending', 'confirmed'].includes(b.status)) {
     actions.push(`<button class="btn btn-sm" data-cal="${b.id}">${icon('calendarPlus', 16)} Add to calendar</button>`);
   }

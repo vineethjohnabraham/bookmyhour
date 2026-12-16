@@ -8,9 +8,6 @@
 //    url:   where the email's button should go (a page of the site)
 //    for:   'all' | 'practitioners' | 'members' (people booking) | 'societies'
 export const FEATURES = [
-  { id: 'google-meet', date: '2026-12-16', for: 'all', url: '/bookings',
-    title: 'Google Meet for online sessions',
-    text: 'Every online session now comes with its own Google Meet link: in your calendar invite, your booking emails and on your Bookings page, with a one-tap "Join Google Meet" button.' },
   { id: 'booking-details', date: '2026-12-13', for: 'all', url: '/explore',
     title: 'Help your host prepare',
     text: 'When you book, you now tell your host what you would like from the session and a little about yourself (and can add your LinkedIn profile), so they come ready.' },
