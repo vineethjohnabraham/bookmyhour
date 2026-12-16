@@ -235,9 +235,10 @@ if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash
 document.addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest('a[href]');
-  if (!a || a.target || a.hasAttribute('download')) return;
+  if (!a || a.target || a.hasAttribute('download') || a.hasAttribute('data-native')) return;
   const url = new URL(a.href, location.href);
-  if (url.origin !== location.origin || /^\/(api|auth|cal|dev|uploads|socket\.io)(\/|$)/.test(url.pathname)) return;
+  // Addresses the server answers itself (e.g. "Connect Google" goes on to Google), not pages of this app
+  if (url.origin !== location.origin || /^\/(api|auth|cal|dev|uploads|socket\.io|unsubscribe)(\/|$)|^\/admin\/(google|approve)(\/|$)/.test(url.pathname)) return;
   if (url.pathname === location.pathname && url.search === location.search && url.hash) return; // same-page anchor
   e.preventDefault();
   navigate(url.pathname + url.search + url.hash);

@@ -649,13 +649,13 @@ async function meetPanel(box) {
       <p class="ok-text">${icon('check', 16)} Connected as <b>${esc(g.email || 'your Google account')}</b>. Every new online booking gets its own Google Meet, on this account's calendar, with both people as guests.</p>
       <div class="mail-actions">
         <button class="btn btn-sm" id="meet-test">${icon('monitor', 16)} Create a test meeting</button>
-        <a class="btn btn-sm" href="/admin/google/connect">Reconnect</a>
+        <a class="btn btn-sm" href="/admin/google/connect" data-native>Reconnect</a>
         <button class="btn btn-sm btn-danger" id="meet-off">Disconnect</button>
       </div>
       <p id="meet-out" class="small"></p>`
     : `
       <p>Ready to connect. Sign in with the Google account that should own the meetings (for example hello@bookmyhour.in on Google Workspace, or a Gmail account). Google may say the app isn't verified: choose <b>Advanced › Go to BookMyHour</b>, as it's your own app.</p>
-      <a class="btn btn-primary" href="/admin/google/connect">${icon('monitor', 18)} Connect Google</a>`}`;
+      <a class="btn btn-primary" href="/admin/google/connect" data-native>${icon('monitor', 18)} Connect Google</a>`}`;
   $('#meet-test', box)?.addEventListener('click', async (e) => {
     const b = e.currentTarget;
     busy(b, true, 'Creating');
